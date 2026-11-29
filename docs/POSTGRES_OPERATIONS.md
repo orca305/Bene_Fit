@@ -1,5 +1,22 @@
 # PostgreSQL 실행·이전 기록
 
+2026-11-28 최신: PG17.12 + pgvector0.8.7, 기본20개와 emb_vector를 합해 실제21개 테이블. KURE-v3 1024차원77,201벡터 생성·검색 활성화 완료. 아래 이전 기록과 구분하며 실행은 [POSTGRES_EMBEDDINGS.md](POSTGRES_EMBEDDINGS.md)를 따른다.
+
+## 집 데스크탑 D 드라이브 설정 (2026-11-27)
+
+사용자 지시에 따라 이 PC는 `D:\Bene_Fit\postgres`를 PostgreSQL 실제 데이터 경로로 사용한다. 기본 Compose에 아래 override를 반드시 함께 지정한다.
+
+```powershell
+docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml up -d
+docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml ps
+```
+
+최초 실행 전 해당 폴더를 생성한다. 기존 데이터가 있는 폴더에 다른 DB를 초기화하지 않는다. Docker inspect의 Mounts가 bind / D:/Bene_Fit/postgres → /var/lib/postgresql/data인지 확인한다. `.env.postgres`는 프로젝트 루트에서 Git 제외 상태로 유지한다.
+
+이번 PC의 기존 named volume은 빈 초기 DB였으며 삭제하지 않았다. 기본 Compose만으로 재시작하면 그 볼륨으로 돌아가므로 주의한다. 다른 프로젝트의 Docker 데이터 경로는 변경하지 않는다. 실행 중인 PG 파일을 일반 복사하는 대신 pg_dump 백업을 사용한다.
+
+아래는 회사 노트북의 기존 named volume 실행·이전 기록이다.
+
 2026-11-27: SQLite 공공데이터를 약칭 스키마로 적재하고 웹 읽기를 PostgreSQL로 전환했다. 기존 SQLite·JSONL·수집 파일은 보존했다. 개인정보를 서버로 이전하지 않았고 새 임베딩을 생성하지 않았다.
 
 ## 로컬 실행

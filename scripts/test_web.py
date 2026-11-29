@@ -5,7 +5,7 @@ import sqlite3
 import tempfile
 import threading
 from urllib.error import HTTPError
-from urllib.parse import urlencode
+from urllib.parse import parse_qs, urlencode
 from urllib.request import urlopen
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
@@ -64,6 +64,13 @@ def main():
                 assert json.loads(get('/api/embedding-status')[1])['coverage']['indexed_chunks']==32
                 assert get('/api/semantic?purpose=birth')[0]==200
                 assert semantic.call_args.args==('출산 육아 양육 지원',20)
+                assert get('/api/semantic?purpose=housing&intent=repair')[0]==200
+                assert semantic.call_args.args==('집수리 주택개량 주거환경 개선 지원',20)
+                assert get('/api/semantic?purpose=living&intent=energy')[0]==200
+                assert semantic.call_args.args==('전기 가스 난방 에너지 비용 지원',20)
+                for bad in ('purpose=housing&intent=energy','intent=repair','purpose=housing&intent=repair&intent=rent',
+                            'purpose=housing&tenure=own','purpose=living&region=대전','purpose=medical&intent=cost'):
+                    assert get('/api/semantic?'+urlencode(parse_qs(bad),doseq=True))[0]==400
                 assert get('/api/semantic?purpose=birth&age=30')[0]==400
                 assert get('/api/semantic?purpose=unknown')[0]==400
                 assert get('/api/semantic?q=')[0]==400

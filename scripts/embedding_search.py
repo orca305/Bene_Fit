@@ -84,6 +84,8 @@ def current_chunks(db):
 
 @lru_cache(maxsize=1)
 def model():
+    if CONFIG.get('backend') == 'postgresql':
+        raise RuntimeError('Selected model requires the PostgreSQL embedding pipeline; this SQLite/CPU builder is disabled.')
     os.environ['HF_HUB_OFFLINE'] = '1'
     os.environ['TOKENIZERS_PARALLELISM'] = 'false'
     import torch

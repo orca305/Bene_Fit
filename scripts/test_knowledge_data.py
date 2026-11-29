@@ -31,10 +31,15 @@ def main():
         assert db.execute("PRAGMA integrity_check").fetchone()[0]=="ok"
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         sections={}
-        for doc,version,snapshot,fields in db.execute("SELECT id,version_hash,snapshot,fields FROM documents WHERE current=1"):
+        record_ids=set()
+        for doc,record_id,version,snapshot,fields in db.execute("SELECT id,record_id,version_hash,snapshot,fields FROM documents WHERE current=1"):
             assert digest(packed(json.loads(snapshot)))==version
             sections[doc]=json.loads(fields)
-        assert len(sections)==16196
+            assert record_id not in record_ids, "Multiple current documents for one record"
+            record_ids.add(record_id)
+        catalog_ids={json.loads(line)['id'] for line in
+                     (ROOT/'data/normalized/catalog.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()}
+        assert catalog_ids and record_ids==catalog_ids, "Knowledge records differ from the collected catalog"
         chunks={}
         for cid,doc,field,start,end,text,previous,next_id in db.execute(
             "SELECT id,document_id,field,start,end,text,previous_id,next_id FROM chunks"):

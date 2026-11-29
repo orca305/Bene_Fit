@@ -1,5 +1,9 @@
 # BGE-M3 로컬 근거 검색
 
+2026-11-28 최신: PG17.12 + pgvector0.8.7, 기본20개와 emb_vector를 합해 실제21개 테이블. KURE-v3 1024차원77,201벡터 생성·검색 활성화 완료. 아래 이전 기록과 구분하며 실행은 [POSTGRES_EMBEDDINGS.md](POSTGRES_EMBEDDINGS.md)를 따른다.
+
+> 아래는 과거 SQLite/CPU 시험 기록이다. 현재 사용자 선택은 KURE-v3 1024차원/CUDA float16이며 config/embedding.json에 기록했다. PG용 생성·검색은 후속이다. 아래 명령으로 운영 벡터를 생성하지 않는다. 기존 모델 로더는 선택된 PostgreSQL 설정에서 차단된다.
+
 선택 모델과 리비전은 `config/embedding.json`을 사용한다. 모델은 로컬에서만 불러오며 API 키·가족 프로필은 임베딩하지 않는다. 개인 조건 판정과 생성형 답변은 아직 연결하지 않았다.
 
 프로젝트 루트 PowerShell:

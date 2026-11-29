@@ -25,5 +25,5 @@ def guided_body(query=""):
 <label for="family-password-confirm">보관 암호 확인</label><input id="family-password-confirm" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
 <label class="storage-option"><input id="family-remember" type="checkbox">이 브라우저에 계속 저장 · 선택하지 않으면 이번 탭에만 암호화 보관</label>
 <div class="form-actions"><button type="submit">암호화 저장</button><button id="cancel-save-family" type="button" class="secondary">저장하지 않기</button></div></form><p id="family-save-status" role="status"></p></section></section>
-<p class="meta">나이·지역·가족 답변은 브라우저에서만 사용합니다. 검색어와 지원 분야만 이 PC의 검색 서버로 보내며 외부 AI로 전송하지 않습니다. 저장하지 않은 정보는 페이지 이동·새로고침 시 사라집니다.</p>
+<p class="meta">나이·지역·가족 답변은 브라우저에서만 사용합니다. 검색어·지원 분야·주거 및 생활비의 지원 종류만 이 PC의 검색 서버로 보내며 외부 AI로 전송하지 않습니다. 저장하지 않은 정보는 페이지 이동·새로고침 시 사라집니다.</p>
 </section>"""

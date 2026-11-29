@@ -1,14 +1,18 @@
 {
-  "model": "BAAI/bge-m3",
-  "revision": "5617a9f61b028005a4858fdac845db406aefb181",
-  "local_directory": "data/model-comparison/models/bge-m3",
-  "device": "cpu",
-  "dtype": "float32",
+  "model": "nlpai-lab/KURE-v3",
+  "revision": "5b0494e801cd5cc21234012df1b83cfdb42b2065",
+  "local_directory": "D:/Bene_Fit/models/embedding-comparison/kure-v3",
+  "backend": "postgresql",
+  "status": "ready",
+  "device": "cuda",
+  "query_device": "cpu",
+  "dtype": "float16",
   "dimensions": 1024,
+  "truncate_dim": 1024,
   "normalize_embeddings": true,
   "max_sequence_length": 8192,
-  "batch_size": 2,
+  "batch_size": 8,
   "threads": 4,
-  "query_prompt": "",
-  "document_prompt": ""
+  "query_prompt": "query: ",
+  "document_prompt": "passage: "
 }

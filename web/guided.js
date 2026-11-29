@@ -3,6 +3,7 @@ const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rank
 const FAMILY_KEY="bene_fit_families_v1";
 const ROLES={self:"나",child:"자녀",parent:"부모님",household:"우리 가구"};
 const PURPOSES={birth:"출산·육아",elder:"부모님 생활·돌봄",housing:"주거 지원",living:"생활비",work:"취업·창업",medical:"건강·의료",education:"교육·장학"};
+const SEARCH_INTENT_FIELDS={housing:"housingNeed",living:"livingNeed"};
 const DETAIL_OPTIONS={
  housingNeed:[["rent","월세·주거비"],["deposit","보증금·전세자금"],["public","공공임대·주택 공급"],["repair","집수리·주거 환경"],["other","기타"]],
  tenure:[["monthly","월세"],["jeonse","전세"],["own","자가 거주"],["temporary","임시 거처·시설"],["other","기타"]],
@@ -124,6 +125,15 @@ function cleanFamilies(value) {
   return {id:item.id,answers:cleanAnswers(item.answers)};
  });
 }
+function semanticParams(input,query="") {
+ const a=cleanAnswers(input),params=new URLSearchParams();
+ if(query)params.set("q",query);
+ if(a.purpose)params.set("purpose",a.purpose);
+ // Only explicitly supported search intents leave the browser, never profile answers.
+ const field=SEARCH_INTENT_FIELDS[a.purpose];
+ if(field && INTENT_TERMS[field][a[field]])params.set("intent",a[field]);
+ return params;
+}
 function semanticCandidates(rows,input,hits) {
  const records=new Map(rows.map(row=>[row.id,row]));
  const local=new Map(guidedCandidates(rows,input).map(match=>[match.row.id,match]));
@@ -169,7 +179,9 @@ function initializeGuided() {
   if(!answers.purpose && !query) {message("지원 분야만 선택해도 시작할 수 있어요. 개인정보는 필요하지 않습니다.");index=1;showQuestion();message("지원 분야를 선택하거나 검색어로 시작해 주세요.");return;}
   const version=++renderVersion;
   el("question-panel").classList.add("hidden");el("guided-output").classList.remove("hidden");
-  el("guided-summary").textContent=[ROLES[answers.role]||"대상 미선택",PURPOSES[answers.purpose],answers.region,query&&"검색어: "+query].filter(Boolean).join(" · ");
+  const intentField=SEARCH_INTENT_FIELDS[answers.purpose];
+  const intentLabel=intentField && DETAIL_OPTIONS[intentField].find(([value])=>value===answers[intentField])?.[1];
+  el("guided-summary").textContent=[ROLES[answers.role]||"대상 미선택",PURPOSES[answers.purpose],intentLabel,answers.region,query&&"검색어: "+query].filter(Boolean).join(" · ");
   el("guided-results").replaceChildren();el("guided-more").classList.add("hidden");el("guided-results-status").textContent="관련 안내를 찾고 있어요.";
   try {
    if(!records) {const response=await fetch("/api/catalog",{credentials:"omit",cache:"no-store"});if(!response.ok) throw new Error("catalog");records=(await response.json()).records;}
@@ -177,14 +189,14 @@ function initializeGuided() {
    let matches,searchNote;
    try {
     // Only public search terms and a broad purpose leave the browser; family answers stay here.
-    const params=new URLSearchParams();if(query)params.set("q",query);if(answers.purpose)params.set("purpose",answers.purpose);
+    const params=semanticParams(answers,query);
     const response=await fetch("/api/semantic?"+params,{credentials:"omit",cache:"no-store"});
     if(!response.ok)throw new Error("semantic");
     const semantic=await response.json();
     if(version!==renderVersion)return;
     matches=semanticCandidates(records,answers,semantic.results);
     const c=semantic.coverage;
-    searchNote="BGE-M3 의미 검색 · "+(c.complete?"전체 검색 데이터":c.indexed_chunks.toLocaleString()+" / "+c.eligible_chunks.toLocaleString()+"개 조각 준비 중 · 일부 데이터만 검색")+" · ";
+    searchNote=(c.model||"로컬 모델")+" 의미 검색 · "+(c.complete?"수집된 설명 조각 전체":c.indexed_chunks.toLocaleString()+" / "+c.eligible_chunks.toLocaleString()+"개 조각 준비 중 · 일부 데이터만 검색")+" · ";
    } catch {
     if(version!==renderVersion)return;
     matches=guidedCandidates(records,answers,query);searchNote="의미 검색을 사용할 수 없어 기존 키워드 방식으로 표시합니다. · ";
@@ -249,5 +261,5 @@ function initializeGuided() {
  });
  el("question-controls").disabled=false;showQuestion(false);
 }
-if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticCandidates,cleanFamilies};
+if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies};
 if(typeof document!=="undefined") initializeGuided();

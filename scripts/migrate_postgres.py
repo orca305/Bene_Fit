@@ -217,7 +217,7 @@ def verify(pg):
             housing_counts[provider]=len(copied)
         approved=pg.execute("SELECT count(*) FROM bene_fit.rule_set WHERE stat_cd!='draft'").fetchone()[0]
         models=pg.execute('SELECT count(*) FROM bene_fit.emb_model').fetchone()[0]
-        if bad or approved or models:raise ValueError('Invalid evidence or unexpectedly approved rules/models')
+        if bad or approved:raise ValueError('Invalid evidence or unexpectedly approved rules')
         return {'status':'passed','counts':actual,'housing_rows':housing_counts,'bad_evidence':bad,'approved_rules':approved,'embedding_models':models,
                 'checks':['all normalized fields and metadata','all snapshot hashes','all chunks and exact offsets','all evidence quotations','all condition payloads','all housing raw rows'],
                 'postgres_version':pg.execute('SHOW server_version').fetchone()[0]}

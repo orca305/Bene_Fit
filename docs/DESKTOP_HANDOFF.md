@@ -1,5 +1,66 @@
 # 데스크탑 인수인계 · 최신 시작점
 
+## 주거·생활비 지원 종류 검색 연결 — 2026-11-29
+
+- 기존에는 housingNeed/livingNeed가 브라우저 내 상위20건 재정렬에만 반영됐다. 이제 월세·보증금·공공임대·집수리, 일상 생활비·에너지 비용·긴급 지원·요금 감면의8개 지원 종류를 API intent 열거값으로 전달하여 전체 코퍼스 검색 단계에 반영한다. 구체적 종류가 있으면 넓은 분야 문구를 대체한다. 기타·미응답은 기존 분야 검색을 유지한다.
+- 나이·지역·가족관계·거주 형태·소득 등 개인 답변은 여전히 브라우저 안에서만 사용한다. 서버는 q/purpose/intent만 허용하고 분야에 맞지 않는 종류·중복 값·개인 답변 필드를400으로 거절한다. 외부 AI 호출과 DB/벡터 변경은 없다.
+- 실제 HTTP 비교: 집수리 선택 전 상위5건은 임대보증금 안내였고 선택 후 집수리/주거환경 개선 안내5건으로 바뀌었다. 에너지 선택 후 긴급복지 연료비·전기요금, 에너지복지요금, 에너지바우처 등이 상위에 나왔다. 고정 단어의 이름/근거 언급 수는 집수리0→5, 에너지1→5였다. 단2개 사례의 동작 확인이며 정답률·전체 품질·자격 정확도 지표가 아니다.
+- 통과: test_guided.cjs(개인 답변 제외·잘못된/기타 종류·가족 암호화 회귀), test_web.py(허용/거절·실제 전달 문구), test_pg_catalog.py(원본 대조·HTTP 목록/상세·활성 검색·개인정보 차단). 실행 중 서버에 반영했다. 원시 비교는 Git 제외 data/knowledge/support-intent-baseline.json, support-intent-comparison.json.
+- 브라우저 자동 검증은 Edge 창이 최소화돼 현재 CUA getApp이 상태를 읽지 못했다. launch_app 후에도 같아 이번 변경의 실제 화면 선택 흐름은 미검증으로 남긴다. API/JS 검사 통과와 구분한다.
+
+## 검색 지연 1차 개선 — 2026-11-28
+
+- scripts/pg_embeddings.py에서 해당 DB 연결의 work_mem을32MB로 설정하고 집계의 중복 emb_input 결합을 제거했다. 입력 해시가 없는 조건 코드 조각은 명시적으로 제외한다. DB 전역 설정·벡터 값·AURORE 설정은 변경하지 않았다.
+- 4MB/32MB 교차 실험 SQL6.257/4.619/6.120/4.737초, 결과20건의 제도ID·조각ID·거리 일치. 고유 입력77,201개/설명 조각77,203개 유지. 실제 원본 목록·상세·민감 경로 차단·활성 검색 API test_pg_catalog.py 통과.
+- 실행 중 웹 서버에도 반영했다. 동일 공개 질의3개 실제 HTTP17.319초(첫 모델 로딩 포함), 이후6.065/6.358초. 이전18.709/8.504/8.659초보다 감소했으나 캐시·실행 환경 영향이 있으며 첫 요청 지연과 검색 품질 평가는 후속 과제다. 원시 기록 data/knowledge/pg-http-memory-optimized.json 및 search-memory-parity.json (Git 제외).
+- 오로르 상태 재확인: 화면3000/백엔드3001/AI8001 HTTP200, supervisor PID31152 실행, aurore-local:12b 및 bge-m3 GPU 상주. 현재 생성 모델은12B이며 이번 작업에서 교체하지 않았다.
+
+## PostgreSQL KURE 검색 활성화 — 2026-11-28
+
+이 항목이 최신 상태다. 아래 모델 미정·벡터0개·PG 어댑터 미구현 문구는 이전 기록이다.
+
+- KURE-v3 revision 5b0494e801cd5cc21234012df1b83cfdb42b2065 / 1024차원 / L2 정규화. 고유 입력77,201개 저장, 설명 조각77,203개 전부 커버, 대기0개, 활성 모델1개. 제도16,196개와 조건 초안 데이터는 유지했다.
+- D:/Bene_Fit/postgres의 PG17.12 Alpine/로케일을 유지하고 pgvector0.8.7을 추가했다. 기본20개+emb_vector=21개 테이블. 기본 Compose와 D 드라이브 override를 반드시 함께 사용한다.
+- GPU float16/배치8로 생성, CPU float32로 온라인 질의. 배치2/8 입력8개 최소cosine0.9999976, GPU/CPU 질의8개 최소cosine0.9999989. 기존 배치2 비교 실험 수치와 구분한다.
+- 실제 중단·재개 후 최초32개 생성시각 보존, 벡터 차원/정규화/완전 커버리지 검사 통과. 완료 후 재실행은 새 입력0개로 모델 로딩 없이 종료한다. 동시 작성자 거절·미완료 활성화 거절·네이티브 vector 제약/불변/소프트삭제/롤백 검사 통과.
+- 웹 /api/semantic이 활성 PG 모델을 조회한다. 근거 본문·조각ID·출처·위치·확인 필요 상태를 반환한다. /progress는 실제 DB 커버리지를 보여준다. 개인정보 프로필은 서버로 보내지 않는다.
+- 원본 전체 대조 migrate_postgres.py --verify 통과. 승인 자격 규칙0개이며 자동 자격 판정·생성형 답변은 미구현이다. 중앙부처 상세HTTP429 미확보는 그대로다.
+- AURORE supervisor PID31152 복구, aurore-local:12b와 bge-m3 상주 및 화면3000/백엔드3001/AI8001 HTTP200 확인. 오로르 코드·DB·모델 파일은 변경하지 않았다.
+- 최종 벡터 포함 백업: D:/Bene_Fit/backups/bene_fit-kure-20261128-final.dump (443,674,854 bytes). pg_dump 성공 및 archive에 emb_vector/제약/트리거 포함 확인. 별도 DB 복원 검사는 하지 않았다.
+- 최종 test_pg_catalog.py 통과: 전체 원본 목록 대조, 실제 HTTP 목록·상세·민감 경로 차단, 활성 의미 검색200 및 근거/위치/확인 필요 상태 검사. 초기 전체 검색 지연은 거리 CTE·인라인 저장·현재 버전 중복 조회 제거로 수정했다.
+- 외부 Edge에서 대상 질문 건너뛰기→주거 분야→후보 조회→KURE 의미 검색20건→원문 근거 펼치기 확인. /progress 100% 및 활성 표시 확인. 실제 HTTP 첫18.709초, 이후8.504/8.659초로 속도 개선과 전체 검색 품질 평가는 후속 과제다.
+- 상세 실행법: [POSTGRES_EMBEDDINGS.md](POSTGRES_EMBEDDINGS.md). 로컬 결과는 data/knowledge/pg-build-validation.json 및 pg-query-parity.json. Git 제외 파일·키·DB는 push로 전달되지 않는다.
+
+최신 모델 결정: 사용자가 KURE-v3 1024차원/CUDA float16을 확정했다. config/embedding.json은 이제 과거 BGE CPU 설정이 아니다. 아래 모델 미정/과거 설정 문구는 이전 기록이다. PG 생성·검색 어댑터는 미구현이며 전체 운영 벡터는0개다. 다른 비교 벡터는 삭제했지만 BGE/Qwen 가중치 폴더 삭제는 도구 정책으로 미완료다. 자세한 상태는 EMBEDDING_GPU_COMPARISON.md 및 HANDOFF.md의 첫 항목을 따른다.
+
+## 집 데스크탑 후속 — 2026-11-27
+
+아래 회사 노트북의 이전 패키지는 이 PC에 가져오지 않았다. 사용자가 API 키를 로컬에 입력하여 데이터를 새로 수집했다. 회사 표본과 과거 임베딩 평가 파일은 이 PC에 없다.
+
+- 코드: main의 14c8b86까지 fast-forward pull.
+- 실제 GPU: RTX 4070 Ti 12GB / 드라이버 610.88. 과거 RTX 4070 표기를 정정한다.
+- Python 3.13.15, Node 24.21.0, 프로젝트 가상환경에 psycopg 3.3.9 및 NumPy 설치. 이후 GPU 비교용 Torch 2.11.0+cu128 / sentence-transformers 6.3.0 설치·CUDA 인식 확인. GPU 비교 진행 상태는 EMBEDDING_GPU_COMPARISON.md를 따른다.
+- 사용자 확정 DB 저장 경로: `D:\Bene_Fit\postgres`. 기본 Compose와 `compose.postgres.d-drive.yaml`을 함께 사용한다. 실제 mount와 PostgreSQL 17.12 접속·healthy 확인.
+- 이전 named volume은 빈 초기 DB 상태로 보존한다. 기본 Compose만 실행하면 그 빈 DB로 돌아가므로 반드시 D 드라이브 override를 사용한다.
+- API 검사 성공. 목록 수집: 정부24 10,898건(목록/상세/지원조건 각각), 중앙부처 복지 461건, 지자체 복지 4,837건, 마이홈 355행, LH 182행.
+- 중앙부처 상세는 첫 호출 HTTP429로 중단. 지자체 상세는 10건 표본 확보. 회사의 상세 88건은 이 PC에 없으며 복원됐다고 간주하지 않는다.
+- 새 가공: 제도 16,196건 / 문서 조각 88,101개 / 조건 초안 100,804개. 임베딩과 승인 규칙은 0개.
+- D 드라이브 실제 DB 적재와 원본 전량 대조 통과: 제도/문서 16,196개씩, 조각 88,101개, 입력 문자열 77,201개(벡터 아님), 규칙 노드 117,000개, 근거 100,831개, 공개 질문 163개. 기본 테이블 20개, 공통코드/이력 각각 61개.
+- test_pg_catalog.py의 전체 목록 대조·실제 HTTP 목록/상세·민감 파일 차단·벡터 대기 검사 통과. 웹 서버 주소 http://127.0.0.1:8765. 프로세스는 다음 세션에서 재확인한다.
+- 외부 Edge에서 대상 질문 건너뛰기→주거 지원→지금 정보로 후보 보기 확인. 키워드 대체 및 미확인 조건 표시를 확인했다. 현재 관련성 추천이 넓어 주거와 직접 관련 없는 후보도 섞일 수 있다. 자격 판정·추천 품질 검증 완료를 뜻하지 않는다.
+- D 드라이브 백업: `D:\Bene_Fit\backups\bene_fit-desktop-20261127.dump` (67,777,027 bytes). pg_dump 성공. 이번 덤프의 별도 DB 복원 검사는 아직 하지 않았다.
+- 통과: 가족 질문·암호화/맞춤 정렬, 수집·조건 초안·검색 재개 합성 검사, 합성 HTTP, 실제 지식 원문/위치/근거 대조. 과거 모델 성능 평가는 data/model-comparison/evaluation.json 부재로 실행하지 못했다. 실제 임베딩은 생성하지 않았다.
+- test_knowledge_data.py는 과거 고정 건수 대신 수집 카탈로그 ID 집합과 현재 문서를 대조하도록 수정했다. 회사의 과거 건수를 새 PC 검증 기준으로 고정하지 않는다.
+
+실행:
+
+```powershell
+docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml up -d
+.venv-embedding\Scripts\python.exe scripts/serve_catalog.py
+```
+
+다음 모델 선택 전 `embedding_search.py` / `refresh_search.py` 전체 실행 금지는 유지한다. 현재 수집 결과가 일부 지역·장기 분야 정보를 포함해도 전국 적용이나 전체 지원 범위 확정을 뜻하지 않는다.
+
 기준일: **2026-11-27 / Asia/Seoul**. 이 문서를 먼저 읽는다. HANDOFF.md는 시간순 기록이므로 과거의 ‘SQLite 사용 중’, ‘BGE 확정’, ‘임베딩 실행 중’ 문구를 현재 상태로 해석하지 않는다.
 
 ## 현재 상태와 사용자 결정

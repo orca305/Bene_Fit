@@ -1,8 +1,13 @@
 "use strict";
 const assert=require("node:assert/strict");
-const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticCandidates,cleanFamilies}=require("../web/guided.js");
+const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies}=require("../web/guided.js");
 const vault=require("../web/profile_crypto.js");
 async function main() {
+ assert.equal(semanticParams({purpose:"housing",housingNeed:"repair",age:72,region:"대전",tenure:"own",role:"parent"}).toString(),"purpose=housing&intent=repair");
+ assert.equal(semanticParams({purpose:"living",livingNeed:"energy",children:2}).toString(),"purpose=living&intent=energy");
+ assert.equal(semanticParams({purpose:"housing",housingNeed:"other"}).toString(),"purpose=housing");
+ assert.equal(semanticParams({purpose:"medical",medicalNeed:"cost",housingNeed:"rent"}).toString(),"purpose=medical");
+ assert.equal(semanticParams({purpose:"living",housingNeed:"repair"},"요금").get("intent"),null);
  assert.deepEqual(cleanAnswers({age:"",months:null,children:0,order:0,income:999,region:"unknown"}),{children:0});
  const general=questions({});assert.ok(general.every(q=>!q.required));
  assert.ok(!general.some(q=>q.key==="age"));

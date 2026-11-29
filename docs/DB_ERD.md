@@ -1,5 +1,7 @@
 # PostgreSQL DB 구성도 · 실제 반영 기준
 
+2026-11-28 최신: PG17.12 + pgvector0.8.7, 기본20개와 emb_vector를 합해 실제21개 테이블. KURE-v3 1024차원77,201벡터 생성·검색 활성화 완료. 아래 이전 기록과 구분하며 실행은 [POSTGRES_EMBEDDINGS.md](POSTGRES_EMBEDDINGS.md)를 따른다.
+
 기준일: 2026-11-27. PostgreSQL 17.12의 실제 카탈로그에서 테이블·PK·FK를 읽어 작성했다. **현재 기본 테이블 20개**이며 아래에는 관계 키와 주요 컬럼을 표시한다. 전체 컬럼·제약은 [SQL](../database/001_core.sql)과 [관리 규칙](../database/005_aurore_lifecycle.sql)을 따른다.
 
 ## 전체 물리 ERD
@@ -199,9 +201,9 @@ flowchart LR
 - aply_round는 테이블만 준비된 상태로 현재 0행이다. 원천 주거 공고를 임의의 제도에 연결하지 않았다.
 - 사용자 프로필·가족 답변은 이 DB에 없다. 현재는 선택형 브라우저 암호화 보관이다.
 
-## 모델 선택 후 적용할 벡터 확장
+## 적용 완료한 벡터 확장
 
-다음 emb_vector는 **현재 미생성**이다. 데스크탑에서 새 모델을 선택한 뒤 [002_vectors.sql](../database/002_vectors.sql)을 적용한다. emb_input은 입력 문자열이며 벡터가 아니다.
+다음 emb_vector는 2026-11-28 실제 생성·적재 완료했다. [002_vectors.sql](../database/002_vectors.sql)을 적용했다. emb_input은 입력 문자열이며 벡터가 아니다.
 
 ```mermaid
 erDiagram

@@ -18,7 +18,8 @@ def main():
     with connect() as db:
         migrated={row['id']:row for row in records(db)}
         assert migrated==original
-    assert coverage()['indexed_chunks']==0 and coverage()['model'] is None
+    state=coverage()
+    assert 0<=state['indexed_chunks']<=state['eligible_chunks']
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
     thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     base=f'http://127.0.0.1:{server.server_port}'
@@ -42,14 +43,19 @@ def main():
         assert get('/benefit?'+urlencode({'id':rid}))[0]==200
         assert get('/benefit?id=missing')[0]==404
         assert get('/.env.postgres')[0]==404
-        assert get('/api/semantic?purpose=birth')[0]==503
+        semantic_status,semantic_payload=get('/api/semantic?purpose=birth')
+        assert semantic_status==(200 if state['active'] else 503)
+        if state['active']:
+            semantic=json.loads(semantic_payload)
+            assert semantic['results'] and semantic['coverage']['model']==state['model']
+            assert all(x['assessment']=='확인 필요' and x['text'] and x['locator'] for x in semantic['results'])
         assert get('/api/semantic?purpose=birth&age=30')[0]==400
         status,payload=get('/api/embedding-status')
         assert status==200 and json.loads(payload)['coverage']['backend']=='postgresql'
-        assert json.loads(payload)['coverage']['indexed_chunks']==0
+        assert json.loads(payload)['coverage']['indexed_chunks']>=state['indexed_chunks']
     finally:
         server.shutdown();server.server_close();thread.join()
-    print('PostgreSQL: all catalog records equal SQLite; real HTTP catalog, detail, privacy and vector-pending checks passed')
+    print('PostgreSQL: original catalog, HTTP detail, privacy, model readiness and semantic route checks passed')
 
 
 if __name__=='__main__':main()

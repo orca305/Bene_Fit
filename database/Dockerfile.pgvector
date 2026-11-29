@@ -1,0 +1,12 @@
+FROM postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32 AS builder
+RUN apk add --no-cache build-base git \
+    && git clone --depth 1 --branch v0.8.7 https://github.com/pgvector/pgvector.git /tmp/pgvector \
+    && cd /tmp/pgvector \
+    && test "$(git rev-parse HEAD)" = f37c13f68b57d2c3472b2214fbcff699d6d34876 \
+    && make OPTFLAGS="" with_llvm=no \
+    && make install with_llvm=no
+
+# Keep the exact existing PostgreSQL/Alpine runtime and locale for the D: database.
+FROM postgres:17-alpine@sha256:526f86d93c6ea08fd3f1fe5605650cacc781b2c6013169a0ad8f42c7d3d84f32
+COPY --from=builder /usr/local/lib/postgresql/vector.so /usr/local/lib/postgresql/
+COPY --from=builder /usr/local/share/postgresql/extension/vector* /usr/local/share/postgresql/extension/

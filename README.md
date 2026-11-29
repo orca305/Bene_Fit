@@ -4,7 +4,11 @@
 
 전국 공통 주거·복지 제도부터 시작하고, 이후 지역별 혜택으로 확장합니다. 초기 사용성 검증은 대전 지인 중심으로 진행합니다.
 
-현재는 로컬 개발용 프로토타입입니다. 공공데이터를 PostgreSQL 17로 이전하고 웹 목록·상세 조회를 연결했습니다. 선택형 가족 탐색과 원문 근거를 제공하며 개인정보는 선택 시 브라우저에 암호화 저장합니다. 데스크탑에서 새 모델을 선택하기 위해 임베딩을 중단·삭제한 상태로, 현재 검색은 키워드 방식입니다. 자동 자격 판정과 생성형 답변은 아직 구현하지 않았습니다.
+현재는 로컬 개발용 프로토타입입니다. 공공데이터를 PostgreSQL 17로 이전하고 웹 목록·상세 조회를 연결했습니다. 선택형 가족 탐색과 원문 근거를 제공하며 개인정보는 선택 시 브라우저에 암호화 저장합니다. KURE-v3 의미 검색을 PostgreSQL pgvector에 연결했습니다. 수집된 설명 조각77,203개를 고유 벡터77,201개로 검색하며 원문 근거와 위치를 제공합니다. 자동 자격 판정과 생성형 답변은 아직 구현하지 않았습니다.
+
+선택 임베딩 모델은 KURE-v3 1024차원/GPU float16입니다. 실제 비교 결과와 정리 상태는 [GPU 실측 보고서](docs/EMBEDDING_GPU_COMPARISON.md)를 참고하세요. 대량 생성은 GPU float16/배치8, 온라인 검색어는 CPU float32로 처리합니다. 실행·재개 방법은 [PostgreSQL 임베딩](docs/POSTGRES_EMBEDDINGS.md)을 참고하세요.
+
+집 데스크탑의 DB 저장 경로는 `D:\Bene_Fit\postgres`입니다. 시작할 때 `docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml up -d`를 사용합니다. 회사 노트북 백업 대신 API로 새 수집·적재했고 원본 대조 및 웹 조회를 확인했습니다. 중앙부처 복지 상세는 요청 한도로 미확보 상태입니다. 최신 실행 기록은 [데스크탑 인수인계](docs/DESKTOP_HANDOFF.md)를 확인하세요.
 
 ## 설계 문서
 
@@ -12,6 +16,7 @@
 - [현재 설계 및 MVP 요구사항](docs/DESIGN.md)
 - [공식 데이터 소스 조사와 검증 계획](docs/DATA_SOURCES.md)
 - [RAG 및 기술 후보](docs/ARCHITECTURE.md)
+- [RTX 4070 Ti 임베딩 모델 실측 비교](docs/EMBEDDING_GPU_COMPARISON.md)
 - [PostgreSQL DB 설계·ERD·이전 계획](docs/DATABASE.md)
 - **[DB 구성도 · 실제 테이블·PK·FK ERD](docs/DB_ERD.md)**
 - [오로르 기준 코드·DB 컨벤션](docs/CONVENTIONS.md)
@@ -37,7 +42,7 @@ flowchart LR
     D --> I[emb_input · 입력 문자열]
 ```
 
-현재 PostgreSQL 기본 테이블은 20개입니다. [전체 PK·FK 구성도](docs/DB_ERD.md)에서 확인할 수 있습니다. 벡터 테이블은 모델 선택 후 별도로 적용합니다.
+현재 PostgreSQL 기본20개와 벡터 테이블1개, 총21개입니다. [전체 PK·FK 구성도](docs/DB_ERD.md)에서 확인할 수 있습니다.
 
 ## API 연결 확인
 
@@ -61,11 +66,11 @@ flowchart LR
 
 ## 원본·검색 조각·조건 저장 (2026-11-27)
 
-원천 스냅샷과 내용 버전을 보관하고 88,458개 검색 조각, 101,080개 미승인 조건 초안을 별도 SQLite 테이블로 생성했다. 원문 위치·앞뒤 조각·관계 표현을 연결했다. 설명 조각 77,560개의 벡터 생성과 웹 검색을 연결했으며, 전체 생성·품질 검증은 진행 중이다. 생성형 답변과 자격 필터는 아직 미구현이다. [파이프라인 안내](docs/KNOWLEDGE_PIPELINE.md), [임베딩 검색·갱신](docs/EMBEDDING_SEARCH.md).
+회사 노트북에서 원천 스냅샷과 내용 버전을 보관하고 88,458개 검색 조각, 101,080개 미승인 조건 초안을 생성해 PostgreSQL로 이전했다. 원문 위치·앞뒤 조각·관계 표현을 연결했다. 당시 시험 임베딩은 중단·삭제했다. 집 데스크탑에서는 새 데이터로 KURE-v3 전체 벡터 생성·활성화를 완료했다. 데스크탑 새 수집 결과의 건수는 별도 기록한다. 생성형 답변과 자격 필터는 아직 미구현이다. [파이프라인 안내](docs/KNOWLEDGE_PIPELINE.md), [임베딩 검색·갱신](docs/EMBEDDING_SEARCH.md).
 
 ## 이전 시험 임베딩 모델
 
-BGE-M3 (BAAI/bge-m3), 1,024차원으로 시험했다. 기존 설정은 config/embedding.json에 남아 있으며 새 운영 모델은 데스크탑에서 선택한다. 현재 임베딩은 중단했고 생성 벡터는 삭제했다. API 키 .env는 일반 텍스트이며 개인정보 프로필의 브라우저 암호화와 별개다.
+과거 BGE-M3 시험 후 데스크탑 실측으로 KURE-v3 1,024차원을 확정했다. config/embedding.json은 현재 KURE 설정이며 PostgreSQL 의미 검색이 활성화돼 있다. API 키 .env는 일반 텍스트이며 개인정보 프로필의 브라우저 암호화와 별개다.
 
 ## 수집 이후 검색 데이터 갱신
 

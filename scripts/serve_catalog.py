@@ -18,6 +18,28 @@ WEB = Path(__file__).resolve().parents[1] / 'web'
 SEMANTIC_PURPOSES = {'birth':'출산 육아 양육 지원', 'elder':'노인 부모님 생활 돌봄 지원',
     'housing':'주거 임대 보증금 지원', 'living':'생활비 생계 지원', 'work':'취업 창업 지원',
     'medical':'건강 의료비 지원', 'education':'교육 장학금 지원'}
+SEMANTIC_INTENTS = {
+    'housing': {'rent':'월세 주거비 주거급여 지원', 'deposit':'임대보증금 전세자금 지원',
+                'public':'공공임대 국민임대 행복주택 공급', 'repair':'집수리 주택개량 주거환경 개선 지원'},
+    'living': {'daily':'생활비 생계 지원', 'energy':'전기 가스 난방 에너지 비용 지원',
+               'emergency':'긴급복지 위기 생계 지원', 'reduction':'공공요금 감면 지원'}}
+
+
+def semantic_query(params):
+    if set(params)-{'purpose','q','intent'} or any(len(v)!=1 for v in params.values()):
+        raise ValueError('검색어와 지원 종류만 전송할 수 있습니다.')
+    purpose=params.get('purpose',[''])[0]
+    query=params.get('q',[''])[0].strip()
+    intent=params.get('intent',[''])[0]
+    if purpose and purpose not in SEMANTIC_PURPOSES:
+        raise ValueError('지원 분야를 확인해 주세요.')
+    if intent and intent not in SEMANTIC_INTENTS.get(purpose,{}):
+        raise ValueError('지원 종류를 확인해 주세요.')
+    if len(query)>200 or not (query or purpose):
+        raise ValueError('검색어나 지원 분야를 선택해 주세요.')
+    # A specific support type replaces the broad purpose phrase (e.g. deposit bias for repairs).
+    terms=SEMANTIC_INTENTS.get(purpose,{}).get(intent,SEMANTIC_PURPOSES.get(purpose,''))
+    return ' '.join(filter(None,[query,terms]))
 
 SOURCES = {"gov24":"정부24", "welfare-central":"복지로 중앙부처", "welfare-local":"복지로 지자체"}
 LABELS = {"summary":"제도 소개","target":"지원 대상","criteria":"선정 기준","benefit":"지원 내용",
@@ -142,28 +164,32 @@ class Handler(BaseHTTPRequestHandler):
 <p id="embedding-state" role="status">진행 상황 확인 중</p><progress id="embedding-meter" max="1" value="0" style="width:100%"></progress>
 <p id="embedding-count"></p><p id="embedding-speed"></p><p id="embedding-updated" class="meta"></p></section>
 <ol><li>수집한 원문·검색 조각 준비: 완료</li><li>전체 임베딩 생성: <span id="embedding-step-two">확인 중</span></li>
-<li>검색 기능 검증: 이전 모델 표본 확인 · 새 모델 검증 예정</li><li>웹 연결: 현재 키워드 검색 · 새 모델 연결 예정</li></ol>
+<li>검색 기능: KURE-v3 공식 근거 검색</li><li>웹 연결: 전체 생성·활성화 후 의미 검색 제공</li></ol>
 <p>페이지는 5초마다 갱신됩니다. 창을 닫아도 생성은 계속됩니다. 유사도 검색은 자격 충족 판정이 아닙니다.</p>
 <a href="/">혜택 검색으로 이동</a><script src="/progress.js" defer></script>'''
                 return self.respond(200,layout('데이터 준비 과정',body))
             if parsed.path == '/api/embedding-status':
                 import embedding_search
+                import pg_embeddings
                 progress={}
-                if embedding_search.PROGRESS.exists():
-                    progress=json.loads(embedding_search.PROGRESS.read_text(encoding='utf-8'))
+                progress_path=pg_embeddings.PROGRESS if self.use_postgres else embedding_search.PROGRESS
+                if progress_path.exists():
+                    progress=json.loads(progress_path.read_text(encoding='utf-8'))
                 coverage=pg_coverage() if self.use_postgres else embedding_search.status()
+                if self.use_postgres and progress.get('model_id')!=coverage.get('model_id'):
+                    progress={}
                 return self.respond(200,json.dumps({'coverage':coverage,'progress':progress}), 'application/json; charset=utf-8')
             if parsed.path == '/api/semantic':
-                if set(params)-{'purpose','q'} or any(len(v)!=1 for v in params.values()):
-                    raise ValueError('검색어와 지원 분야만 전송할 수 있습니다.')
-                purpose=params.get('purpose',[''])[0]
-                query=params.get('q',[''])[0].strip()
-                if purpose and purpose not in SEMANTIC_PURPOSES: raise ValueError('지원 분야를 확인해 주세요.')
-                if len(query)>200 or not (query or purpose): raise ValueError('검색어나 지원 분야를 선택해 주세요.')
+                query=semantic_query(params)
                 if self.use_postgres:
-                    return self.respond(503,json.dumps({'error':'EMBEDDING_MODEL_PENDING','message':'데스크탑에서 새 모델을 선택한 뒤 연결합니다.'},ensure_ascii=False),'application/json; charset=utf-8')
+                    import pg_embeddings
+                    try:
+                        result=pg_embeddings.search(query,20)
+                    except RuntimeError:
+                        return self.respond(503,json.dumps({'error':'EMBEDDING_UNAVAILABLE','message':'의미 검색을 준비 중입니다. 키워드 방식으로 안내합니다.'},ensure_ascii=False),'application/json; charset=utf-8')
+                    return self.respond(200,json.dumps(result,ensure_ascii=False),'application/json; charset=utf-8')
                 import embedding_search
-                result=embedding_search.search(' '.join(filter(None,[query,SEMANTIC_PURPOSES.get(purpose,'')])),20)
+                result=embedding_search.search(query,20)
                 return self.respond(200,json.dumps(result,ensure_ascii=False),'application/json; charset=utf-8')
             if parsed.path == "/my":
                 return self.respond(200,layout("가족 정보·탐색",guided_body(),"/my"))

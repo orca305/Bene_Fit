@@ -1,0 +1,14 @@
+# Windows desktop: keep PostgreSQL files on D:.
+# docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml up -d
+services:
+  pg:
+    image: bene-fit-postgres:17-pgvector
+    build:
+      context: ./database
+      dockerfile: Dockerfile.pgvector
+    volumes:
+      - type: bind
+        source: D:/Bene_Fit/postgres
+        target: /var/lib/postgresql/data
+        bind:
+          create_host_path: false
