@@ -4,7 +4,7 @@
 
 ## 바로 이어갈 작업
 
-**진행(2026-11-30):** 정정 이력 3개 차수를 확인하고 청년 경로 원문 검토 초안을 [NOTICE_YOUTH_PATH_REVIEW.md](NOTICE_YOUTH_PATH_REVIEW.md)에 기록했다. 원본·1차 PDF를 확보해 대조했다. 1차와 현재 PDF는 같은 파일이고 원본과는 3·5쪽의 오기만 다르다. 남은 것은 해당 문서 3절의 미확정 항목 해소와 사실·질문 초안 설계다. 규칙·회차·DB는 변경하지 않았다. 새 PC에는 원본 PDF·추출문(`data/review/attachments/29fdd320…`)도 옮긴다. 아래 목록은 시작 시점의 계획이다.
+**진행(2026-11-30):** 정정 이력 3개 차수를 확인하고 청년 경로 원문 검토 초안을 [NOTICE_YOUTH_PATH_REVIEW.md](NOTICE_YOUTH_PATH_REVIEW.md)에 기록했다. 원본·1차 PDF를 확보해 대조했다. 1차와 현재 PDF는 같은 파일이고 원본과는 3·5쪽의 오기만 다르다. 사실·질문 초안은 [YOUTH_PATH_RULE_DRAFT.md](YOUTH_PATH_RULE_DRAFT.md)와 config/youth_path_draft.json에 작성했다(test_youth_path_draft.py·.cjs). 남은 것은 자동차가액 산정 방식 확인, 질문 문구 검토, 첨부 적재·회차·검증기 설계다. 규칙·회차·DB는 변경하지 않았다. 새 PC에는 원본 PDF·추출문(`data/review/attachments/29fdd320…`)도 옮긴다. 아래 목록은 시작 시점의 계획이다.
 
 **수원당수 정정 전 원문과 현재 첨부의 차이를 확인하고 청년 경로의 전체 조건을 검토한다.** 검토가 끝난 범위에서 제도 버전과 공고 회차를 명시적으로 연결하는 것이 다음 단계다. 현재 회차·실행 규칙을 승인한 상태가 아니다.
 
