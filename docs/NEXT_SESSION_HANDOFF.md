@@ -1,0 +1,105 @@
+# 다음 작업 인수인계
+
+기준: 2026-11-30. 코드 기준 커밋 `1370804`까지 반영. 이 문서는 다음 작업의 요약이며, 세부 실행 이력은 [DESKTOP_HANDOFF.md](DESKTOP_HANDOFF.md), 작업 규칙은 루트 AGENTS.md를 따른다.
+
+## 바로 이어갈 작업
+
+**수원당수 정정 전 원문과 현재 첨부의 차이를 확인하고 청년 경로의 전체 조건을 검토한다.** 검토가 끝난 범위에서 제도 버전과 공고 회차를 명시적으로 연결하는 것이 다음 단계다. 현재 회차·실행 규칙을 승인한 상태가 아니다.
+
+1. 대상 공고 후보: `lh:2015122300021149:03:06:10`, 제도: `gov24:999000000026`.
+2. 마이홈 현재 공고ID21624의 원천에 beforePblancId21592가 있다. 이전 공고를 찾기 위한 단서이며, 정정 전 PDF와 동일성·변경 내용을 확인했다는 뜻은 아니다.
+3. 현재 공식 첨부 파일ID69617331의 PDF와 정정 전 첨부를 확보해 변경 범위를 대조한다. 원문은 새 해시로 보존한다.
+4. 청년의 연령 경로와 사회초년생 대체 경로, 혼인·본인 무주택·세대/자동차 산정·입주 전 청약저축 증명·예외와 유지기간을 구분한다. 대학생 조건과 섞지 않는다.
+5. 최초 모집과 재계약의 적용 조건을 분리한다. 그 뒤에만 출처·기준일·검토 의견을 갖춘 회차별 초안을 설계한다. 부분 근거를 전체 자격으로 확정하지 않는다.
+
+공식 페이지: [LH 공고](https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=2015122300021149&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd=10&mi=1026), [첨부 PDF](https://apply.lh.or.kr/lhapply/lhFile.do?fileid=69617331).
+
+## 완료한 기능과 현재 상태
+
+| 항목 | 상태 |
+|---|---|
+| 검색 | KURE-v3·pgvector 전체 설명 검색, 제도당 대표+추가 근거1~4개 |
+| 원문 요약 | 기존 로컬 모델의 인용 선별 후 현재 원문과 대조. 자유서술형 자격 답변 아님 |
+| 조건 계산 기반 | 브라우저 안에서 세 상태 계산. 개인 답변을 서버에 보내지 않음 |
+| 사실·질문 연결 | 모집공고일 기준 신청자 나이 상한 초안1개 연결 |
+| 공고 검토 | 행복주택 후보40건, 공식 식별자로 묶기·날짜 역할·원천 추적·충돌 진단 |
+| 첨부 부분 검토 | 25쪽 PDF에서8개 항목을 쪽/정확한 추출문 위치에 연결 |
+| 실제 승인/회차 | 승인 규칙0개, aply_round0개. 실제 자격 판정은 제공하지 않음 |
+
+첨부1쪽에서 판단 기준일2026-11-18을 확인했다. 이는 미승인 관측값 `attachment.observed_reference_date`이며, 공고 후보의 `eligibility_reference_date`는 null이다. PDF와 HTML의 일부 접수 안내가 달라 기존 충돌 기록은 보존했다. 상세 해석은 [첨부 검토 기록](NOTICE_ATTACHMENT_REVIEW.md)을 따른다.
+
+현재 제도16,196개, 문서 버전16,315개, 설명 조각77,683개, 벡터77,681개, 사실 정의1개, 질문164개, 규칙 질문 연결1개다. 최근 두 공고 검토 개발에서는 DB/벡터/원천 데이터를 변경하지 않았다. AURORE 코드·설정·DB·모델도 변경하지 않았다.
+
+## 작업 위치와 실행
+
+- 저장소: `C:/dev/Bene_Fit`, main, origin `https://github.com/orca305/Bene_Fit.git`.
+- DB: 컨테이너 bene-fit-pg, PostgreSQL17/pgvector,127.0.0.1:55432.
+- 실제 DB 저장소: **D:/Bene_Fit/postgres**. 아래 Compose 두 파일을 항상 함께 사용한다.
+- 모델: `D:/Bene_Fit/models/embedding-comparison/kure-v3`,1024차원. 문서 생성 CUDA fp16/배치8, 온라인 질의 CPU fp32.
+- 인용 선별: config/answer.json의 기존 aurore-local:12b/Ollama 로컬 엔드포인트. 다른 프로젝트 모델을 임의 교체·삭제하지 않는다.
+
+```powershell
+Set-Location C:\dev\Bene_Fit
+git pull --ff-only
+docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml up -d
+.venv-embedding\Scripts\python.exe scripts/serve_catalog.py
+```
+
+이미8765 서버가 실행 중이면 두 번째 서버를 띄우지 않는다. PID는 data/knowledge/web.pid와 실제 프로세스 명령줄을 대조한다. 로그는 data/knowledge/web.stdout.log·web.stderr.log다. 서버 시작 시 질의 모델과 DB를 예열한다.
+
+- 상세: `http://127.0.0.1:8765/benefit?id=gov24:999000000026`
+- 공개 검토 API: `/api/rules?id=gov24:999000000026`
+- 화면: 검토 상태 확인 → 공고별 일정·검토 항목 → 첨부 PDF에서 확인한 기준일·완화 항목.
+
+## 중요한 파일
+
+| 파일 | 역할 |
+|---|---|
+| scripts/housing_notices.py | 활성 원천 스냅샷에서 공고 후보·진단 연결 |
+| scripts/review_notice_page.py | 공식 HTML의 접수 일정 관측·충돌 보고서 |
+| scripts/review_notice_attachment.py | 고정 PDF/HTML/추출문과 페이지 근거 검증 |
+| config/notice_attachment_pilot.json | 특정 첨부의 해시·8개 부분 관측·적용 범위 |
+| scripts/rule_packet.py | 현재 규칙·질문·근거·공고 검토 API 자료 |
+| scripts/prepare_rule_pilot.py | 기존 나이 상한 초안의 사실·질문 연결. 기본은 계획 출력 |
+| web/rules.js | 개인 답변의 브라우저 계산과 검토 화면 |
+| scripts/sync_postgres.py | 기존 제도의 새 원문 버전 증분 반영. 초기 importer 재실행 금지 |
+
+## Git 외에 따로 옮길 자료
+
+Git만 받아서는 데이터·모델·비공개 설정이 복구되지 않는다. API 키·비밀번호를 문서나 커밋에 넣지 않는다.
+
+- `.env`, `.env.postgres` 및 사용 중인 private 설정은 별도 안전한 경로로 이전한다. 값을 출력하지 않는다.
+- D:/Bene_Fit/backups의 PG 덤프와 모델 디렉터리. 실행 중 DB 디렉터리를 무작정 복사하는 대신 덤프/검증 절차를 사용한다.
+- data/collection, data/normalized, data/knowledge: 원천 수집·SQLite 검증 미러·평가/운영 기록. 임베딩을 새로 생성할 필요는 없다.
+- **data/review 전체**: 현재 첨부 검토가 표시되려면 아래 원본·추출문·보고서가 함께 있어야 한다. 새 PC에서는 보고서의 local_html 경로도 확인한다.
+  - `data/review/lh-2015122300021149.html`
+  - `data/review/attachments/7d6c8da2fe97bf275a7bf2a04070e03c087c2314fe6983aba65c9fc1fc819c42.pdf`
+  - 같은 해시의 `.pages.json`
+  - `data/review/housing-notices/c5e2e202dd361914c32551d6d8888803aff82c9ff17c591e58f61ab077779335.json`
+
+첨부·추출문·HTML·현재 후보가 달라지면 예전 검토 결과는 표시하지 않는다. 보고서를 고쳐 검사를 우회하지 말고 새 원문으로 다시 검토한다. PDF CLI는 pypdf가 있는 Python이 필요하다. 이번에는 Codex bundled Python을 사용했으며 운영 가상환경에 패키지를 추가하지 않았다.
+
+## 백업과 검증
+
+- 질문 연결 후 최신 PG 덤프: `D:/Bene_Fit/backups/bene_fit-rule-pilot-20261130.dump`,446,858,689bytes. 그 이후 DB 변경 없음.
+- 별도 DB 복원을 실제 검증한 덤프: `bene_fit-evidence-20261130.dump`,446,858,030bytes.
+- 복원 DB bene_fit_restorecheck_20261130에서 원본 전량 대조와 벡터77,681개 내용 해시/생성시각 일치를 확인했다. 이 덤프는 질문 연결 전 시점이라 fact_def0이고 운영 DB는1이다.
+- 새 rule-pilot 덤프를 직접 복원 시험했다고 기록하지 않는다. 상세 절차는 [POSTGRES_OPERATIONS.md](POSTGRES_OPERATIONS.md).
+
+```powershell
+.venv-embedding\Scripts\python.exe scripts/test_notice_attachment.py
+.venv-embedding\Scripts\python.exe scripts/test_housing_notices.py
+.venv-embedding\Scripts\python.exe scripts/test_rule_packet.py
+.venv-embedding\Scripts\python.exe scripts/test_web.py
+node scripts/test_rules.cjs
+```
+
+위 테스트와 실제 API의 첨부8항목·기준일·미승인 반환을 확인했다. native test_rule_packet은 임시 변경을 강제 롤백한다. 최근 원시 확인 기록은 data/knowledge/notice-attachment-http-validation.json이다. DB 갱신을 하는 경우 migrate_postgres.py --verify 등 AGENTS.md의 추가 검사를 따른다.
+
+## 남은 일과 주의점
+
+- 새 검토 화면의 실제 시각 검증은 미완료다. 이전 CUA 연결 만료/Edge 접근 제한을 HTTP 검증 완료와 혼동하지 않는다. 실제 대전 지인 테스트도 아직이다.
+- 중앙 상세99/461건 확보 후429 중단, 지자체 상세30/4,837건 확보. 남은 자료·정기 갱신은 미완료다. 인증/한도 오류가 지속되는데 반복 요청하지 않는다.
+- 검색은 무관 질문에도 최근접 후보를 반환할 수 있다. 일부 인용 보류 사례를 일반적인 무관 질문 차단 보장으로 해석하지 않는다.
+- 초기 데이터 대조/증분 검증기는 미승인 추출 초안 기준이다. 실제 회차·새 실행 규칙·승인 이력을 넣기 전 검증기의 범위와 새 이력 대조를 함께 설계해야 한다. 기존 검증을 단순히 완화해 통과시키지 않는다.
+- 업무 데이터는 소프트 삭제, 원문/벡터/승인 규칙은 버전 보존. 프로필 현재 나이를 공고일 기준 신청자 나이로 대입하지 않는다. 부분 규칙은 전체 자격 결론으로 만들지 않는다.

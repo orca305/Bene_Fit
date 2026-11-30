@@ -14,6 +14,8 @@
 
 ## 설계 문서
 
+- **[다음 작업 인수인계 · 시작 방법과 남은 작업](docs/NEXT_SESSION_HANDOFF.md)**
+
 - **[데스크탑 인수인계 · 현재 상태와 실행 순서](docs/DESKTOP_HANDOFF.md)**
 - [현재 설계 및 MVP 요구사항](docs/DESIGN.md)
 - [공식 데이터 소스 조사와 검증 계획](docs/DATA_SOURCES.md)
