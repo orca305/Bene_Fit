@@ -42,4 +42,6 @@ python scripts/review_notice_attachment.py --report data/review/housing-notices/
 
 ## 이어서 할 일
 
+후속(2026-11-30): 정정 전 첨부를 확보해 대조했고 청년 경로 검토 초안을 [NOTICE_YOUTH_PATH_REVIEW.md](NOTICE_YOUTH_PATH_REVIEW.md)에 기록했다. 아래는 이 단계 당시의 계획이다.
+
 현재 첨부 내용과 이전 공고의 차이를 확정하려면 정정 전 첨부도 확보해야 한다. 청년 경로의 전체 논리·세대/자동차 산정·입주 전 증명·무주택 유지기간과 갱신 예외를 검토한 뒤, 제도 버전과 회차를 명시적으로 연결한다. 이번 부분 관측을 일괄 승인하거나 원천 일반 조건을 덮어쓰지 않는다.
