@@ -22,4 +22,4 @@ PostgreSQL 17.12에 실제 적재·검증했고 웹 읽기 경로를 전환했�
 
 최종 컨벤션은 [CONVENTIONS.md](../docs/CONVENTIONS.md), 원래 이름 대응은 [name_map.json](name_map.json), 이미 적재한 약칭을 바꾸는 규칙은 [aurore_name_map.json](aurore_name_map.json)이다. 테이블은 의미가 드러나게 쓰고 컬럼은 *_yn, *_dttm, *_dt, stat_cd, rgst/upt/del 등 오로르의 관례적인 약어를 따른다.
 
-현재 코어 18개와 공통코드/이력 2개를 사용한다. 새 DB에는 001→003→005→006을 적용한다. 004는 첫 약칭으로 이미 적재한 DB의 명칭 변경 전용이다. 선택 002는 새 모델을 정한 뒤 적용한다.
+현재 코어 18개와 공통코드/이력 2개를 사용한다. 새 DB에는 001→003→005→006을 적용한다. 004는 첫 약칭으로 이미 적재한 DB의 명칭 변경 전용이다. 선택 002는 새 모델을 정한 뒤 적용한다. [008](008_notice_attachment.sql)은 공고 첨부의 원천·문서 종류 코드를 더하는 반복 실행 가능한 SQL이며, 복원 DB의 롤백 검사만 했고 **운영 DB에는 아직 적용하지 않았다**. 적용 순서는 [적재 설계](../docs/NOTICE_ROUND_LOADING_DESIGN.md)를 따른다.

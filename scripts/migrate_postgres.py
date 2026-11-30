@@ -177,18 +177,25 @@ def copy_data(pg):
         return stats
 
 
-def verify(pg):
+def verify(pg, manifests=None, root=ROOT):
+    """Mirror rows must equal the SQLite mirror; all other round rows must equal the manifests."""
+    from notice_rounds import MIRROR_DOC, reconcile
+    mirror={'benefit':'bene_fit.benefit t','doc':f'bene_fit.doc d WHERE {MIRROR_DOC}',
+            'doc_chunk':f'bene_fit.doc_chunk t JOIN bene_fit.doc d ON d.id=t.doc_id WHERE {MIRROR_DOC}',
+            'rule_set':'bene_fit.rule_set t WHERE t.aply_round_id IS NULL',
+            'rule_node':'bene_fit.rule_node t JOIN bene_fit.rule_set s ON s.id=t.rule_set_id WHERE s.aply_round_id IS NULL'}
     with closing(source_db(KNOWLEDGE)) as kb, closing(source_db(CATALOG)) as cat:
         expected={'benefit':cat.execute('SELECT count(*) FROM benefits').fetchone()[0],
                   'doc':kb.execute('SELECT count(*) FROM documents').fetchone()[0],
                   'doc_chunk':kb.execute('SELECT count(*) FROM chunks').fetchone()[0],
                   'rule_set':kb.execute('SELECT count(*) FROM condition_groups').fetchone()[0],
                   'rule_node':kb.execute('SELECT count(*) FROM condition_groups').fetchone()[0]+kb.execute('SELECT count(*) FROM condition_drafts').fetchone()[0]}
-        actual={table:pg.execute(sql.SQL('SELECT count(*) FROM bene_fit.{}').format(sql.Identifier(table))).fetchone()[0] for table in expected}
+        actual={table:pg.execute('SELECT count(*) FROM '+mirror[table]).fetchone()[0] for table in expected}
         if actual!=expected:raise ValueError(f'Row counts differ: {actual} != {expected}')
         originals={rid:json.loads(raw) for rid,raw in cat.execute('SELECT id,record FROM benefits')}
         current_ids=set()
-        for rid,fields,meta in pg.execute('SELECT r.old_rec_id,v.fld_json,v.meta_json FROM bene_fit.benefit_ver v JOIN bene_fit.src_record r ON r.benefit_id=v.benefit_id WHERE v.current_yn'):
+        for rid,fields,meta in pg.execute("""SELECT r.old_rec_id,v.fld_json,v.meta_json FROM bene_fit.benefit_ver v
+                JOIN bene_fit.src_record r ON r.benefit_id=v.benefit_id WHERE v.current_yn AND r.type_cd='program'"""):
             if rid in current_ids:raise ValueError('Duplicate current normalized ID')
             current_ids.add(rid)
             original=originals[rid]
@@ -199,15 +206,21 @@ def verify(pg):
             if digest(packed(snapshot))!=hashed:raise ValueError('PostgreSQL snapshot content hash changed')
         chunks={cid:(doc,field,start,end,text,json.loads(locator),retrieval) for cid,doc,field,start,end,text,locator,retrieval in
             kb.execute('SELECT id,document_id,field,start,end,text,locator,retrieval_text FROM chunks')}
-        for cid,doc,field,start,end,body,locator,inp in pg.execute('''SELECT c.id,d.old_doc_id,c.fld_nm,c.start_pos,c.end_pos,c.chunk_cont,c.loc_json,i.input_cont
-            FROM bene_fit.doc_chunk c JOIN bene_fit.doc d ON d.id=c.doc_id LEFT JOIN bene_fit.emb_input i ON i.input_hash=c.emb_input_hash'''):
+        for cid,doc,field,start,end,body,locator,inp in pg.execute(f'''SELECT c.id,d.old_doc_id,c.fld_nm,c.start_pos,c.end_pos,c.chunk_cont,c.loc_json,i.input_cont
+            FROM bene_fit.doc_chunk c JOIN bene_fit.doc d ON d.id=c.doc_id LEFT JOIN bene_fit.emb_input i ON i.input_hash=c.emb_input_hash
+            WHERE {MIRROR_DOC}'''):
             old=chunks[cid]
             if (doc,field,start,end,body,locator)!=old[:6] or (field!='source_condition_codes' and inp!=old[6]):
                 raise ValueError('Chunk content or provenance changed during migration')
         bad=pg.execute('''SELECT count(*) FROM bene_fit.rule_evidence e JOIN bene_fit.doc_chunk c ON c.id=e.chunk_id
             WHERE substring(c.chunk_cont FROM e.start_pos+1 FOR e.end_pos-e.start_pos)!=e.quote_cont''').fetchone()[0]
+        crossed=pg.execute(f'''SELECT count(*) FROM bene_fit.rule_evidence e JOIN bene_fit.rule_set s ON s.id=e.rule_set_id
+            JOIN bene_fit.doc_chunk c ON c.id=e.chunk_id JOIN bene_fit.doc d ON d.id=c.doc_id
+            WHERE s.aply_round_id IS NULL AND NOT ({MIRROR_DOC})''').fetchone()[0]
+        if crossed:raise ValueError('A mirror draft cites a document outside the mirror')
         conditions={cid:json.loads(raw) for cid,raw in kb.execute('SELECT id,payload FROM condition_drafts')}
-        for payload, in pg.execute("SELECT draft_json FROM bene_fit.rule_node WHERE type_cd='condition'"):
+        for payload, in pg.execute('''SELECT n.draft_json FROM bene_fit.rule_node n JOIN bene_fit.rule_set s ON s.id=n.rule_set_id
+                WHERE n.type_cd='condition' AND s.aply_round_id IS NULL'''):
             if payload!=conditions[payload['id']]:raise ValueError('Condition draft payload changed during migration')
         housing_counts={}
         for provider in ('myhome','lh-notice'):
@@ -221,9 +234,11 @@ def verify(pg):
             housing_counts[provider]=len(copied)
         approved=pg.execute("SELECT count(*) FROM bene_fit.rule_set WHERE stat_cd!='draft'").fetchone()[0]
         models=pg.execute('SELECT count(*) FROM bene_fit.emb_model').fetchone()[0]
-        if bad or approved:raise ValueError('Invalid evidence or unexpectedly approved rules')
-        return {'status':'passed','counts':actual,'housing_rows':housing_counts,'bad_evidence':bad,'approved_rules':approved,'embedding_models':models,
-                'checks':['all normalized fields and metadata','all snapshot hashes','all chunks and exact offsets','all evidence quotations','all condition payloads','all housing raw rows'],
+        mirror_approved=pg.execute("SELECT count(*) FROM bene_fit.rule_set WHERE stat_cd!='draft' AND aply_round_id IS NULL").fetchone()[0]
+        if bad or mirror_approved:raise ValueError('Invalid evidence or unexpectedly approved rules')
+        review=reconcile(pg,manifests,root)
+        return {'status':'passed','counts':actual,'housing_rows':housing_counts,'bad_evidence':bad,'approved_rules':approved,'embedding_models':models,'review_scope':review,
+                'checks':['all normalized fields and metadata','all snapshot hashes','all chunks and exact offsets','all evidence quotations','all condition payloads','all housing raw rows','all notice round rows against manifests'],
                 'postgres_version':pg.execute('SHOW server_version').fetchone()[0]}
 
 
