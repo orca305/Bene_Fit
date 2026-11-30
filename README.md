@@ -4,11 +4,11 @@
 
 전국 공통 주거·복지 제도부터 시작하고, 이후 지역별 혜택으로 확장합니다. 초기 사용성 검증은 대전 지인 중심으로 진행합니다.
 
-현재는 로컬 개발용 프로토타입입니다. 공공데이터를 PostgreSQL 17로 이전하고 웹 목록·상세 조회를 연결했습니다. 선택형 가족 탐색과 원문 근거를 제공하며 개인정보는 선택 시 브라우저에 암호화 저장합니다. KURE-v3 의미 검색을 PostgreSQL pgvector에 연결했습니다. 수집된 설명 조각77,203개를 고유 벡터77,201개로 검색하며 원문 근거와 위치를 제공합니다. 자동 자격 판정과 생성형 답변은 아직 구현하지 않았습니다.
+현재는 로컬 개발용 프로토타입입니다. 공공데이터를 PostgreSQL 17로 이전하고 웹 목록·상세 조회를 연결했습니다. 선택형 가족 탐색과 원문 근거를 제공하며 개인정보는 선택 시 브라우저에 암호화 저장합니다. KURE-v3 의미 검색을 PostgreSQL pgvector에 연결했습니다. 수집된 설명 조각77,683개를 고유 벡터77,681개로 검색하며 원문 근거와 위치를 제공합니다. 자동 자격 판정은 미구현입니다. 로컬 모델이 검증된 원문 인용을 선별하는 요약을 제공하며 자유서술형 생성 답변과 구분합니다.
 
 선택 임베딩 모델은 KURE-v3 1024차원/GPU float16입니다. 실제 비교 결과와 정리 상태는 [GPU 실측 보고서](docs/EMBEDDING_GPU_COMPARISON.md)를 참고하세요. 대량 생성은 GPU float16/배치8, 온라인 검색어는 CPU float32로 처리합니다. 실행·재개 방법은 [PostgreSQL 임베딩](docs/POSTGRES_EMBEDDINGS.md)을 참고하세요.
 
-집 데스크탑의 DB 저장 경로는 `D:\Bene_Fit\postgres`입니다. 시작할 때 `docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml up -d`를 사용합니다. 회사 노트북 백업 대신 API로 새 수집·적재했고 원본 대조 및 웹 조회를 확인했습니다. 중앙부처 복지 상세는 요청 한도로 미확보 상태입니다. 최신 실행 기록은 [데스크탑 인수인계](docs/DESKTOP_HANDOFF.md)를 확인하세요.
+집 데스크탑의 DB 저장 경로는 `D:\Bene_Fit\postgres`입니다. 시작할 때 `docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml up -d`를 사용합니다. 회사 노트북 백업 대신 API로 새 수집·적재했고 원본 대조 및 웹 조회를 확인했습니다. 중앙부처 복지 상세99/461건과 지자체 상세30/4,837건을 확보했습니다. 중앙부처는 HTTP429 이후 중단했고, 상세 전량 확보는 미완료입니다. 최신 실행 기록은 [데스크탑 인수인계](docs/DESKTOP_HANDOFF.md)를 확인하세요.
 
 ## 설계 문서
 
@@ -18,6 +18,9 @@
 - [RAG 및 기술 후보](docs/ARCHITECTURE.md)
 - [RTX 4070 Ti 임베딩 모델 실측 비교](docs/EMBEDDING_GPU_COMPARISON.md)
 - [전체 코퍼스 검색 평가 기준선](docs/SEARCH_EVALUATION.md)
+- [추가 근거·요약·증분 갱신 진행 기록](docs/SEQUENTIAL_DEVELOPMENT.md)
+- [행복주택 규칙 검토 자료](docs/RULE_REVIEW_PACKET.md)
+- [대전 지인 사용성 테스트 준비](docs/USER_TEST_PLAN.md)
 - [PostgreSQL DB 설계·ERD·이전 계획](docs/DATABASE.md)
 - **[DB 구성도 · 실제 테이블·PK·FK ERD](docs/DB_ERD.md)**
 - [오로르 기준 코드·DB 컨벤션](docs/CONVENTIONS.md)
@@ -67,7 +70,7 @@ flowchart LR
 
 ## 원본·검색 조각·조건 저장 (2026-11-27)
 
-회사 노트북에서 원천 스냅샷과 내용 버전을 보관하고 88,458개 검색 조각, 101,080개 미승인 조건 초안을 생성해 PostgreSQL로 이전했다. 원문 위치·앞뒤 조각·관계 표현을 연결했다. 당시 시험 임베딩은 중단·삭제했다. 집 데스크탑에서는 새 데이터로 KURE-v3 전체 벡터 생성·활성화를 완료했다. 데스크탑 새 수집 결과의 건수는 별도 기록한다. 생성형 답변과 자격 필터는 아직 미구현이다. [파이프라인 안내](docs/KNOWLEDGE_PIPELINE.md), [임베딩 검색·갱신](docs/EMBEDDING_SEARCH.md).
+회사 노트북에서 원천 스냅샷과 내용 버전을 보관하고 88,458개 검색 조각, 101,080개 미승인 조건 초안을 생성해 PostgreSQL로 이전했다. 원문 위치·앞뒤 조각·관계 표현을 연결했다. 당시 시험 임베딩은 중단·삭제했다. 집 데스크탑에서는 새 데이터로 KURE-v3 전체 벡터 생성·활성화를 완료했다. 데스크탑 새 수집 결과의 건수는 별도 기록한다. 현재 원문 인용 선별 요약을 제공하며, 자유서술형 생성 답변과 자격 필터는 아직 미구현이다. [파이프라인 안내](docs/KNOWLEDGE_PIPELINE.md), [임베딩 검색·갱신](docs/EMBEDDING_SEARCH.md).
 
 ## 이전 시험 임베딩 모델
 
@@ -75,11 +78,12 @@ flowchart LR
 
 ## 수집 이후 검색 데이터 갱신
 
-아래는 PostgreSQL 전환 전의 SQLite 기반 처리 명령입니다. 현재 웹 DB를 갱신하는 명령이 아니며, 새 모델 선택 전에는 전체 임베딩을 재시작하지 않습니다. 최초 PG 적재·검증과 실행은 POSTGRES_OPERATIONS.md를 따릅니다. PG 증분 적재는 후속 작업입니다.
+수집 후에는 원문 백업 → 정규화·문서 버전 생성 → PG 증분 적재 → 벡터 재사용·추가 생성 순서로 갱신합니다. [백업·단계별 검증과 실행](docs/SEQUENTIAL_DEVELOPMENT.md)을 먼저 확인하세요. 기존 SQLite 임베딩 처리기 refresh_search.py는 현재 PG 갱신 경로가 아닙니다.
 
 ```powershell
-.venv-embedding\Scripts\python.exe scripts/refresh_search.py --plan
-.venv-embedding\Scripts\python.exe scripts/refresh_search.py
+.venv-embedding\Scripts\python.exe scripts/sync_postgres.py
+.venv-embedding\Scripts\python.exe scripts/sync_postgres.py --apply
+.venv-embedding\Scripts\python.exe scripts/pg_embeddings.py build
 ```
 
 현재 전체 생성이 실행 중이면 갱신을 차단합니다. 이 명령은 API를 새로 호출하거나 정기 수집을 예약하지 않습니다.

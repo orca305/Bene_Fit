@@ -1,5 +1,7 @@
 # 인수인계
 
+최신 시작점: [DESKTOP_HANDOFF.md](DESKTOP_HANDOFF.md), [2026-11-30 순차 개발](SEQUENTIAL_DEVELOPMENT.md). 추가 근거·인용 요약·119개 버전 증분 갱신을 완료했으며 현재 벡터는77,681개다. 아래 단일 근거·77,201벡터 기록은 과거 상태다. 자격 규칙 승인과 지인 검증은 남아 있다.
+
 ## 전체 코퍼스 검색 평가 기준선 — 2026-11-30
 
 - 운영 pg_embeddings.search를 사용하는 읽기 전용 평가 CLI evaluate_pg_search.py와 지표·재개 검사 test_pg_search_evaluation.py 추가. 고정 합성24질문/지정제도20개를 설명 조각77,203개·고유 입력77,201개 전체에서 검색했다.

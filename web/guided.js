@@ -211,8 +211,35 @@ function initializeGuided() {
      const head=make("h2"),link=make("a",f.name||"제도 안내");link.href="/benefit?"+new URLSearchParams({id:row.id});head.append(link);
      card.append(make("span","자격 조건 확인 필요","badge"),head,make("div",f.agency||"기관 미확인","meta"),make("p",f.summary||f.benefit||"설명 미확인"));
      if(item.evidence) {
-      const proof=make("details"),label=make("summary","검색 근거 문장 보기");
-      proof.append(label,make("p",item.evidence.text),make("small","원문 항목: "+item.evidence.field+" · 의미 유사도는 자격 확률이 아닙니다."));card.append(proof);
+      const pieces=item.evidence.evidences||[item.evidence];
+      const proof=make("details"),label=make("summary","검색 근거 · 대상·기준·내용 보기 ("+pieces.length+"개)");
+      proof.append(label);
+      const labels={target:"지원 대상",criteria:"선정 기준",benefit:"지원 내용",summary:"제도 소개"};
+      for(const piece of pieces) {
+       const title=make("h3",labels[piece.field]||"원문 항목: "+piece.field);
+       proof.append(title,make("p",piece.text));
+      }
+      proof.append(make("small","각 항목은 수집된 원문 근거입니다. 의미 유사도는 자격 확률이 아닙니다."));card.append(proof);
+      const summaryButton=make("button","근거 요약 보기 · 로컬 AI","secondary");summaryButton.type="button";
+      const summaryOutput=make("div");summaryOutput.setAttribute("role","status");
+      summaryButton.addEventListener("click",async()=>{
+       summaryButton.disabled=true;summaryOutput.replaceChildren(make("p","원문에서 관련 문구를 고르고 있어요."));
+       try {
+        const payload={...Object.fromEntries(semanticParams(answers,query)),id:row.id,
+         chunk_ids:pieces.map(x=>x.chunk_id)};
+        const response=await fetch("/api/evidence-summary",{method:"POST",headers:{"Content-Type":"application/json"},
+         credentials:"omit",body:JSON.stringify(payload)});
+        const value=await response.json();
+        if(!response.ok)throw new Error("summary");
+        summaryOutput.replaceChildren(make("p",value.notice));
+        if(!value.quotes.length)summaryOutput.append(make("p","질문에 답할 근거가 부족합니다. 지원 종류나 질문을 구체화하고 원문을 확인해 주세요."));
+        for(const quote of value.quotes) {
+         summaryOutput.append(make("h3",labels[quote.field]||"원문 근거"),make("blockquote",quote.quote));
+        }
+       } catch {summaryOutput.replaceChildren(make("p","요약을 사용할 수 없습니다. 위의 원문 근거를 확인해 주세요."));}
+       finally {summaryButton.disabled=false;}
+      });
+      card.append(summaryButton,summaryOutput);
      }
      const tags=make("div",undefined,"reasons");for(const reason of reasons.slice(0,3)) tags.append(make("span",reason,"reason"));card.append(tags);
      const additional=make("button","선택 · 관련 질문 더 보기","secondary");additional.type="button";additional.addEventListener("click",()=>{index=Math.max(2,questions(answers).findIndex(q=>!["role","purpose"].includes(q.key)&&answers[q.key]===undefined));hideResults();showQuestion();});card.append(additional);

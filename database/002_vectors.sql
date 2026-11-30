@@ -2,6 +2,7 @@
 -- The core schema does not require this extension or any downloaded model.
 BEGIN;
 CREATE EXTENSION IF NOT EXISTS vector;
+CREATE EXTENSION IF NOT EXISTS pg_prewarm;
 SET LOCAL search_path = bene_fit, public;
 CREATE TABLE emb_vector (
     emb_model_id uuid NOT NULL,

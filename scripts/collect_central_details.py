@@ -1,5 +1,5 @@
-"""Resume all central welfare details; successful source files are reused."""
-from collections import Counter
+"""Resume central/local welfare details with a request budget and reusable files."""
+import argparse
 import json
 import sys
 import collect_catalogs as collection
@@ -19,31 +19,37 @@ def validate(item, service_id):
     return value
 
 
-def collect_all():
-    source = collection.OUT / "welfare-central" / "catalog.json"
+def collect_all(source_name='welfare-central'):
+    if source_name not in ('welfare-central','welfare-local'):
+        raise ValueError('Unknown welfare detail source')
+    central=source_name=='welfare-central'
+    source = collection.OUT / source_name / "catalog.json"
     rows = json.loads(source.read_text(encoding="utf-8"))
     ids = [row["servId"] for row in rows]
     if not ids or len(ids) != len(set(ids)):
-        raise ValueError("Central source IDs missing or duplicated")
-    report = {"source":"welfare-central","expected":len(ids),"completed":0,
-              "failures":[], "field_presence":dict.fromkeys(FIELDS, 0)}
-    report_path = collection.OUT / "central-details-summary.json"
+        raise ValueError("Welfare source IDs missing or duplicated")
+    fields=FIELDS if central else ('sprtTrgtCn','slctCritCn','alwServCn','aplyMtdCn','crtrYr')
+    report = {"source":source_name,"expected":len(ids),"completed":0,
+              "failures":[], "field_presence":dict.fromkeys(fields, 0)}
+    report_path = collection.OUT / ('central-details-summary.json' if central else 'local-details-summary.json')
     consecutive_errors = 0
     for index, service_id in enumerate(ids, 1):
         stop_reason = None
         try:
-            item = collection.fetch("welfare-central-detail", service_id,
-                "B554287/NationalWelfareInformationsV001/NationalWelfaredetailedV001",
-                {"servId":service_id,"callTp":"D"}, "WELFARE_CENTRAL_SERVICE_KEY")
+            item = collection.fetch(source_name+'-detail', service_id,
+                'B554287/'+('NationalWelfareInformationsV001/NationalWelfaredetailedV001' if central
+                            else 'LocalGovernmentWelfareInformations/LcgvWelfaredetailed'),
+                {'servId':service_id,'callTp':'D'} if central else {'servId':service_id},
+                'WELFARE_CENTRAL_SERVICE_KEY' if central else 'WELFARE_LOCAL_SERVICE_KEY')
             value = validate(item, service_id)
             consecutive_errors = 0
             report["completed"] += 1
-            for field in FIELDS:
+            for field in fields:
                 report["field_presence"][field] += bool(value.get(field))
         except (RuntimeError, ValueError) as error:
             consecutive_errors += 1
             report["failures"].append({"source_id":service_id,"reason":str(error)})
-            path = collection.OUT / "welfare-central-detail" / f"{service_id}.json"
+            path = collection.OUT / (source_name+'-detail') / f"{service_id}.json"
             failure = json.loads(path.read_text(encoding="utf-8"))["result"] if path.exists() else {}
             if failure.get("http_status") in (401, 403, 429):
                 stop_reason = f"HTTP {failure['http_status']}; resume after authorization or quota recovery"
@@ -66,4 +72,11 @@ def collect_all():
 
 
 if __name__ == "__main__":
-    sys.exit(collect_all())
+    sys.stdout.reconfigure(encoding='utf-8')
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--source',choices=('welfare-central','welfare-local'),default='welfare-central')
+    parser.add_argument('--max-requests',type=int,default=20)
+    args=parser.parse_args()
+    if args.max_requests<1:parser.error('--max-requests must be positive')
+    collection.BUDGET=args.max_requests
+    sys.exit(collect_all(args.source))

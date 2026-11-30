@@ -38,6 +38,17 @@ def main():
         assert requests == ["a"]
         assert report["pending"] == 2 and report["status"] == "INCOMPLETE"
         assert "429" in report["stop_reason"]
+        (root/'welfare-local').mkdir()
+        (root/'welfare-local'/'catalog.json').write_text(json.dumps([{'servId':'local-a'}]),encoding='utf-8')
+        def local(source,token,endpoint,params,key):
+            assert source=='welfare-local-detail' and endpoint.endswith('/LcgvWelfaredetailed')
+            assert params=={'servId':'local-a'} and key=='WELFARE_LOCAL_SERVICE_KEY'
+            return {'result':{'status':'OK','response':{'_xml_tree':{
+                'servId':token,'servNm':'Local benefit','sprtTrgtCn':'Target','aplyMtdCn':'Apply'}}}}
+        with patch.object(collection,'OUT',root),patch.object(collection,'fetch',local),contextlib.redirect_stdout(io.StringIO()):
+            assert collect_all('welfare-local')==0
+        report=json.loads((root/'local-details-summary.json').read_text(encoding='utf-8'))
+        assert report['completed']==1 and report['field_presence']['sprtTrgtCn']==1
     print("Central detail checks passed")
 
 if __name__ == "__main__":

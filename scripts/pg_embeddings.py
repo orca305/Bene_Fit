@@ -17,6 +17,7 @@ REPRESENTATION = {key:CONFIG[key] for key in ('model','revision','dimensions','n
                   'max_sequence_length','truncate_dim','query_prompt','document_prompt','dtype')}
 SIGNATURE = hashlib.sha256(json.dumps(REPRESENTATION, sort_keys=True).encode()).hexdigest()
 MODEL_LOCK = threading.Lock()
+QUERY_READY = threading.Event()
 
 
 def registered(db):
@@ -39,6 +40,7 @@ def initialize():
     with connect() as db:
         if not db.execute("SELECT to_regclass('bene_fit.emb_vector')").fetchone()[0]:
             db.execute((ROOT/'database/002_vectors.sql').read_text(encoding='utf-8'))
+        db.execute((ROOT/'database/007_search_cache.sql').read_text(encoding='utf-8'))
         model_id = register(db)
     return str(model_id)
 
@@ -101,11 +103,18 @@ def encode(texts, prompt, device):
     norms = np.linalg.norm(values,axis=1,keepdims=True)
     if (norms<=0).any():
         raise ValueError('Zero embedding output')
+    if device==CONFIG.get('query_device','cpu'):
+        QUERY_READY.set()
     return values/norms
 
 
 def vector_text(vector):
     return '['+','.join(format(float(x),'.9g') for x in vector)+']'
+
+
+def prewarm_vectors(db):
+    if db.execute("SELECT 1 FROM pg_extension WHERE extname='pg_prewarm'").fetchone():
+        db.execute("SELECT pg_prewarm('bene_fit.emb_vector')")
 
 
 def save_progress(value):
@@ -186,6 +195,8 @@ def search(query, limit=5, allow_inactive=False):
             info = coverage(db,row[0])
             if not info['indexed_inputs']:
                 raise RuntimeError('No embeddings available')
+            if not QUERY_READY.is_set():
+                prewarm_vectors(db)
             device = CONFIG.get('query_device','cpu')
             value = vector_text(encode([query.strip()],CONFIG['query_prompt'],device)[0])
             # Exact cosine search first: no ANN recall loss or stale-candidate overfetch.
@@ -194,22 +205,38 @@ def search(query, limit=5, allow_inactive=False):
                 SELECT input_hash,(vec_val <=> %s::vector) AS distance
                 FROM bene_fit.emb_vector WHERE emb_model_id=%s AND NOT del_yn
             ), eligible AS MATERIALIZED (
-                SELECT c.id,c.emb_input_hash,d.benefit_ver_id
+                SELECT c.id,c.emb_input_hash,d.benefit_ver_id,c.fld_nm
                 FROM bene_fit.current_doc_chunk c JOIN bene_fit.doc d ON d.id=c.doc_id
                 WHERE c.emb_input_hash IS NOT NULL
             ), best AS (
                 SELECT DISTINCT ON (c.benefit_ver_id) c.benefit_ver_id,c.id,e.distance
                 FROM eligible c JOIN distances e ON e.input_hash=c.emb_input_hash
                 ORDER BY c.benefit_ver_id,e.distance,c.id
-            ), selected AS (SELECT * FROM best ORDER BY distance,id LIMIT %s)
-            SELECT v.meta_json->>'id',c.id,c.fld_nm,c.chunk_cont,c.loc_json,v.meta_json,s.distance
+            ), selected AS MATERIALIZED (SELECT * FROM best ORDER BY distance,id LIMIT %s),
+            support AS MATERIALIZED (
+                SELECT DISTINCT ON (c.benefit_ver_id,c.fld_nm)
+                    c.benefit_ver_id,c.id,c.fld_nm,e.distance
+                FROM eligible c JOIN distances e ON e.input_hash=c.emb_input_hash
+                WHERE c.benefit_ver_id IN (SELECT benefit_ver_id FROM selected)
+                    AND c.fld_nm IN ('target','criteria','benefit')
+                ORDER BY c.benefit_ver_id,c.fld_nm,e.distance,c.id
+            )
+            SELECT v.meta_json->>'id',c.id,c.fld_nm,c.chunk_cont,c.loc_json,v.meta_json,s.distance,
+                COALESCE((SELECT jsonb_agg(jsonb_build_object(
+                    'chunk_id',x.id,'field',x.fld_nm,'text',x.chunk_cont,'locator',x.loc_json,
+                    'cosine',1-h.distance) ORDER BY
+                    CASE x.fld_nm WHEN 'target' THEN 0 WHEN 'criteria' THEN 1 ELSE 2 END)
+                    FROM support h JOIN bene_fit.doc_chunk x ON x.id=h.id
+                    WHERE h.benefit_ver_id=s.benefit_ver_id AND h.id<>s.id),'[]'::jsonb)
             FROM selected s JOIN bene_fit.doc_chunk c ON c.id=s.id
             JOIN bene_fit.benefit_ver v ON v.id=s.benefit_ver_id
             ORDER BY s.distance,v.meta_json->>'id' ''',(value,row[0],limit)).fetchall()
-            return {'coverage':info,'query_device':device,'results':[
-                {'record_id':rid,'chunk_id':cid,'field':field,'text':text,'locator':locator,'source':meta,
-                 'cosine':1-float(distance),'assessment':'확인 필요'}
-                for rid,cid,field,text,locator,meta,distance in rows]}
+            results = []
+            for rid,cid,field,text,locator,meta,distance,extra in rows:
+                primary = {'chunk_id':cid,'field':field,'text':text,'locator':locator,'cosine':1-float(distance)}
+                results.append(primary | {'record_id':rid,'source':meta,'assessment':'확인 필요',
+                    'evidences':[primary]+extra})
+            return {'coverage':info,'query_device':device,'results':results}
 
 
 def main():

@@ -7,6 +7,9 @@ import json
 from pathlib import Path
 import sqlite3
 import psycopg
+import sys
+import threading
+import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from catalog import OUTPUT, norm
@@ -151,6 +154,36 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def do_POST(self):
+        def respond(status,value):
+            return self.respond(status,json.dumps(value,ensure_ascii=False),'application/json; charset=utf-8')
+        if self.path!='/api/evidence-summary':
+            return respond(404,{'message':'찾을 수 없는 경로입니다.'})
+        origin=self.headers.get('Origin')
+        if origin and origin not in {f'http://127.0.0.1:{self.server.server_port}',f'http://localhost:{self.server.server_port}'}:
+            return respond(403,{'message':'같은 사이트에서만 요청할 수 있습니다.'})
+        if self.headers.get('Content-Type','').split(';')[0].strip().lower()!='application/json':
+            return respond(415,{'message':'JSON 요청이 필요합니다.'})
+        try:
+            length=int(self.headers.get('Content-Length','0'))
+            if not 1<=length<=4096:
+                return respond(413,{'message':'요청 크기를 확인해 주세요.'})
+            value=json.loads(self.rfile.read(length).decode('utf-8'))
+            if not isinstance(value,dict) or set(value)-{'id','chunk_ids','q','purpose','intent'}:
+                raise ValueError('검색어·지원 종류·제도·근거 ID만 전송할 수 있습니다.')
+            if any(not isinstance(v,str) for k,v in value.items() if k!='chunk_ids'):
+                raise ValueError('요청 형식을 확인해 주세요.')
+            params={k:[value[k]] for k in ('q','purpose','intent') if k in value}
+            public_query=semantic_query(params)
+            # Broad purpose terms must not disguise an unrelated or vague explicit question.
+            query=value.get('q','').strip() or public_query
+            from evidence_summary import summarize
+            return respond(200,summarize(value.get('id'),value.get('chunk_ids'),query))
+        except ValueError as error:
+            return respond(400,{'message':str(error)})
+        except (RuntimeError,psycopg.Error,OSError) as error:
+            return respond(503,{'message':'요약을 사용할 수 없습니다. 원문 근거를 확인해 주세요.'})
+
     def do_GET(self):
         try:
             parsed=urlsplit(self.path)
@@ -178,14 +211,16 @@ class Handler(BaseHTTPRequestHandler):
                 coverage=pg_coverage() if self.use_postgres else embedding_search.status()
                 if self.use_postgres and progress.get('model_id')!=coverage.get('model_id'):
                     progress={}
-                return self.respond(200,json.dumps({'coverage':coverage,'progress':progress}), 'application/json; charset=utf-8')
+                runtime={'query_ready':pg_embeddings.QUERY_READY.is_set()} if self.use_postgres else {}
+                return self.respond(200,json.dumps({'coverage':coverage,'progress':progress,'runtime':runtime}), 'application/json; charset=utf-8')
             if parsed.path == '/api/semantic':
                 query=semantic_query(params)
                 if self.use_postgres:
                     import pg_embeddings
                     try:
                         result=pg_embeddings.search(query,20)
-                    except RuntimeError:
+                    except RuntimeError as error:
+                        print(f'Semantic request failed: {type(error).__name__}',file=sys.stderr,flush=True)
                         return self.respond(503,json.dumps({'error':'EMBEDDING_UNAVAILABLE','message':'의미 검색을 준비 중입니다. 키워드 방식으로 안내합니다.'},ensure_ascii=False),'application/json; charset=utf-8')
                     return self.respond(200,json.dumps(result,ensure_ascii=False),'application/json; charset=utf-8')
                 import embedding_search
@@ -222,8 +257,23 @@ class Handler(BaseHTTPRequestHandler):
             self.respond(404,layout("찾을 수 없음","<h1>페이지를 찾을 수 없습니다.</h1><a href='/'>혜택 검색</a>"))
         except ValueError as error:
             self.respond(400,layout("검색 조건 확인",f"<h1>검색 조건을 확인해 주세요.</h1><p>{esc(error)}</p><a href='/'>혜택 검색</a>"))
-        except (sqlite3.Error, psycopg.Error, OSError, ImportError):
+        except (sqlite3.Error, psycopg.Error, OSError, ImportError) as error:
+            print(f'Catalog request failed: {type(error).__name__}',file=sys.stderr,flush=True)
             self.respond(503,layout("데이터 확인 필요","<h1>검색 데이터를 읽을 수 없습니다.</h1><p>검색 목록을 준비한 뒤 다시 시도해 주세요.</p>"))
+
+
+def warm_search():
+    import pg_embeddings
+    started=time.perf_counter()
+    try:
+        with pg_embeddings.MODEL_LOCK:
+            with pg_connect() as db:
+                pg_embeddings.prewarm_vectors(db)
+            pg_embeddings.encode(['공공 지원 안내'],pg_embeddings.CONFIG['query_prompt'],
+                                 pg_embeddings.CONFIG.get('query_device','cpu'))
+        print(f'Search query model ready in {time.perf_counter()-started:.2f}s',flush=True)
+    except Exception as error:
+        print(f'Search warmup failed: {type(error).__name__}',file=sys.stderr,flush=True)
 
 
 def main():
@@ -238,6 +288,7 @@ def main():
     ThreadingHTTPServer.allow_reuse_address=False
     server=ThreadingHTTPServer(("127.0.0.1",args.port),Handler)
     print(f"Local: http://127.0.0.1:{server.server_port}",flush=True)
+    threading.Thread(target=warm_search,name='search-warmup',daemon=True).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: server.server_close()

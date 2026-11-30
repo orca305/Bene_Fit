@@ -3,6 +3,8 @@
 services:
   pg:
     image: bene-fit-postgres:17-pgvector
+    # This desktop has 32GB RAM; keep the current ~607MB exact-search vectors cached.
+    command: ["postgres", "-c", "shared_buffers=1GB"]
     build:
       context: ./database
       dockerfile: Dockerfile.pgvector

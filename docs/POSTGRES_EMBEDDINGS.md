@@ -1,5 +1,7 @@
 # PostgreSQL KURE 생성·재개·검색
 
+2026-11-30 최신: 고유 입력/완성 벡터77,681개, 설명 조각77,683개다. 증분480벡터 생성 후 활성화를 확인했다. 제도당1~4근거를 반환하며 대표 검색 순서는 유지한다. D 드라이브 Compose는 shared_buffers=1GB를 사용하고007_search_cache.sql의 pg_prewarm으로 벡터를 예열한다. 서버는 CPU 질의 모델을 미리 준비하고 embedding-status의 runtime.query_ready로 준비 상태를 알린다. 캐시는 퇴출될 수 있다. [실행 기록](SEQUENTIAL_DEVELOPMENT.md) 이후 아래77,201개 수치는 이전 기준선이다.
+
 2026-11-28. KURE-v3 / revision 5b0494e801cd5cc21234012df1b83cfdb42b2065 / 1024차원 / L2 정규화.
 
 ## 실행 환경

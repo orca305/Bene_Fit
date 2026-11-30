@@ -1,0 +1,126 @@
+"""Append refreshed versions for existing source records; never erase history.
+
+Run catalog/build_knowledge first. Default is a read-only plan; --apply validates
+the complete SQLite mirror before committing. New source IDs need explicit import.
+The current validator is draft-only; reviewed rule revisions need reconciliation
+before a future sync can accept them. It fails closed rather than rewriting rules.
+"""
+import argparse
+from collections import Counter
+from contextlib import closing
+import datetime as dt
+import json
+import sys
+from psycopg import sql
+from psycopg.types.json import Jsonb
+from check_apis import settings
+from build_knowledge import chunks_for
+from migrate_postgres import CATALOG, KNOWLEDGE, source_db, uid, packed, digest, verify
+from pg_db import connect
+
+
+def insert(db, table, columns, values):
+    names=columns.split(',')
+    statement=sql.SQL('INSERT INTO bene_fit.{} ({}) VALUES ({}) ON CONFLICT DO NOTHING').format(
+        sql.Identifier(table),sql.SQL(',').join(map(sql.Identifier,names)),
+        sql.SQL(',').join(sql.Placeholder() for _ in names))
+    db.execute(statement,tuple(Jsonb(x) if isinstance(x,(dict,list)) else x for x in values))
+
+
+def pending(db, kb):
+    known={x[0] for x in db.execute('SELECT old_doc_id FROM bene_fit.doc')}
+    rows=kb.execute('SELECT id,record_id,version_hash,current,metadata,fields,snapshot FROM documents')
+    result=[]
+    for row in rows:
+        if row[0] not in known:
+            if not row[3]:
+                raise ValueError('An unimported historical version needs explicit recovery')
+            result.append(row)
+    return result
+
+
+def apply(db, kb, cat, rows):
+    if not db.execute('SELECT pg_try_advisory_lock(661127,1)').fetchone()[0]:
+        raise RuntimeError('Another embedding/snapshot writer is active')
+    db.execute('LOCK TABLE bene_fit.benefit_ver IN SHARE ROW EXCLUSIVE MODE')
+    secrets=[x for x in settings().values() if x]
+    source_ids={x[0] for x in db.execute('SELECT old_rec_id FROM bene_fit.src_record WHERE old_rec_id IS NOT NULL')}
+    if any(row[1] not in source_ids for row in rows):
+        raise ValueError('Unknown source IDs; this sync only appends existing programs')
+    records={rid:json.loads(cat.execute('SELECT record FROM benefits WHERE id=?',(rid,)).fetchone()[0])
+             for rid in {r[1] for r in rows}}
+    counts=Counter(records[row[1]]['source'] for row in rows)
+    batch=digest(packed(sorted(x[0] for x in rows)))
+    now=dt.datetime.now(dt.timezone.utc)
+    for doc,rid,hashed,current,raw_meta,raw_fields,raw_snapshot in rows:
+        record=records[rid];meta=json.loads(raw_meta);fields=json.loads(raw_fields);snapshot=json.loads(raw_snapshot)
+        if digest(packed(snapshot))!=hashed:
+            raise ValueError('Snapshot hash mismatch')
+        if fields!=chunks_for(record,doc)[0]:
+            raise ValueError('Current catalog fields differ from the prepared document')
+        public=packed(snapshot)
+        if any(secret in public for secret in secrets):
+            raise ValueError('Credential found in public snapshot')
+        run=uid('run','pg-sync:'+record['source']+':'+batch)
+        insert(db,'ingest_run','id,src_cd,ds_nm,start_dttm,end_dttm,stat_cd,fetch_cnt,total_cnt',
+               (run,record['source'],'incremental-snapshot-sync',now,now,'complete',counts[record['source']],counts[record['source']]))
+        insert(db,'src_snapshot','id,src_record_id,run_id,cont_hash,raw_json,src_url,fetch_dttm',
+               (uid('snapshot',doc),uid('record',rid),run,hashed,snapshot,meta.get('source_url'),
+                meta.get('detail_checked_at') or meta.get('checked_at') or now))
+        db.execute('UPDATE bene_fit.benefit_ver SET current_yn=false WHERE benefit_id=%s AND current_yn',
+                   (uid('program',rid),))
+        f=record['fields']
+        insert(db,'benefit_ver','id,benefit_id,cont_hash,nm,org_nm,cat_cd,summary_cont,fld_json,meta_json,src_cond_json,current_yn,obs_dttm',
+               (uid('version',doc),uid('program',rid),hashed,f.get('name') or rid,f.get('agency'),f.get('category'),
+                f.get('summary'),f,{k:v for k,v in record.items() if k!='fields'},
+                record.get('source_condition_codes',{}),bool(current),meta.get('checked_at') or now))
+        insert(db,'benefit_ver_src','benefit_ver_id,src_snapshot_id,fld_map_json',
+               (uid('version',doc),uid('snapshot',doc),record.get('provenance',{})))
+        insert(db,'doc','id,benefit_ver_id,src_snapshot_id,old_doc_id,parse_ver,cont_hash,fld_json,meta_json',
+               (uid('document',doc),uid('version',doc),uid('snapshot',doc),doc,meta.get('pipeline','knowledge-v1'),hashed,fields,meta))
+        chunks={}
+        for cid,field,start,end,text,retrieval,locator in kb.execute(
+                'SELECT id,field,start,end,text,retrieval_text,locator FROM chunks WHERE document_id=?',(doc,)):
+            inp=digest(retrieval) if field!='source_condition_codes' else None
+            if inp:
+                insert(db,'emb_input','input_hash,input_cont',(inp,retrieval))
+            insert(db,'doc_chunk','id,doc_id,fld_nm,start_pos,end_pos,chunk_cont,loc_json,split_ver,emb_input_hash',
+                   (cid,uid('document',doc),field,start,end,text,json.loads(locator),'knowledge-v1',inp))
+            chunks[cid]=(text,start)
+        for group,relations in kb.execute('SELECT id,relation_evidence FROM condition_groups WHERE document_id=?',(doc,)):
+            insert(db,'rule_set','id,benefit_ver_id,rev_no,rvw_note',
+                   (uid('rules',group),uid('version',doc),1,packed({'legacy_group_id':group,'relation_evidence':json.loads(relations)})))
+            insert(db,'rule_node','id,rule_set_id,prnt_id,type_cd,subj_role_cd,draft_json',
+                   (uid('rule-root',group),uid('rules',group),None,'unresolved',None,{'legacy_group_id':group}))
+            for cid,raw in kb.execute('SELECT id,payload FROM condition_drafts WHERE group_id=?',(group,)):
+                payload=json.loads(raw)
+                insert(db,'rule_node','id,rule_set_id,prnt_id,type_cd,subj_role_cd,draft_json',
+                       (uid('condition',cid),uid('rules',group),uid('rule-root',group),'condition','unresolved',payload))
+                for chunk in set(payload.get('evidence_chunk_ids',[])):
+                    text,start_offset=chunks[chunk]
+                    location=payload.get('locator') or {};start=location.get('start');end=location.get('end')
+                    if isinstance(start,int) and isinstance(end,int) and start_offset<=start<end<=start_offset+len(text):
+                        start,end=start-start_offset,end-start_offset
+                    else:
+                        start,end=0,len(text)
+                    insert(db,'rule_evidence','rule_node_id,rule_set_id,chunk_id,start_pos,end_pos,quote_cont',
+                           (uid('condition',cid),uid('rules',group),chunk,start,end,text[start:end]))
+    return verify(db)
+
+
+def main():
+    sys.stdout.reconfigure(encoding='utf-8')
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--apply',action='store_true')
+    args=parser.parse_args()
+    with connect() as db, closing(source_db(KNOWLEDGE)) as kb, closing(source_db(CATALOG)) as cat:
+        rows=pending(db,kb)
+        print(json.dumps({'pending_versions':len(rows),'apply':args.apply}),flush=True)
+        if args.apply:
+            with db.transaction():
+                report=apply(db,kb,cat,rows) if rows else verify(db)
+            print(json.dumps(report,ensure_ascii=False,default=str))
+
+
+if __name__=='__main__':
+    main()

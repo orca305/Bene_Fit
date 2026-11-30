@@ -187,10 +187,14 @@ def verify(pg):
         actual={table:pg.execute(sql.SQL('SELECT count(*) FROM bene_fit.{}').format(sql.Identifier(table))).fetchone()[0] for table in expected}
         if actual!=expected:raise ValueError(f'Row counts differ: {actual} != {expected}')
         originals={rid:json.loads(raw) for rid,raw in cat.execute('SELECT id,record FROM benefits')}
+        current_ids=set()
         for rid,fields,meta in pg.execute('SELECT r.old_rec_id,v.fld_json,v.meta_json FROM bene_fit.benefit_ver v JOIN bene_fit.src_record r ON r.benefit_id=v.benefit_id WHERE v.current_yn'):
+            if rid in current_ids:raise ValueError('Duplicate current normalized ID')
+            current_ids.add(rid)
             original=originals[rid]
             if fields!=original['fields'] or meta!={k:v for k,v in original.items() if k!='fields'}:
                 raise ValueError('Normalized record or metadata changed during migration')
+        if current_ids!=set(originals):raise ValueError('Current normalized ID set changed')
         for snapshot,hashed in pg.execute("SELECT raw_json,cont_hash FROM bene_fit.src_snapshot"):
             if digest(packed(snapshot))!=hashed:raise ValueError('PostgreSQL snapshot content hash changed')
         chunks={cid:(doc,field,start,end,text,json.loads(locator),retrieval) for cid,doc,field,start,end,text,locator,retrieval in

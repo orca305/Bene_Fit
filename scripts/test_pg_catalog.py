@@ -44,11 +44,16 @@ def main():
         assert get('/benefit?id=missing')[0]==404
         assert get('/.env.postgres')[0]==404
         semantic_status,semantic_payload=get('/api/semantic?purpose=birth')
-        assert semantic_status==(200 if state['active'] else 503)
+        assert semantic_status==(200 if state['active'] else 503),(semantic_status,semantic_payload[:250])
         if state['active']:
             semantic=json.loads(semantic_payload)
             assert semantic['results'] and semantic['coverage']['model']==state['model']
             assert all(x['assessment']=='확인 필요' and x['text'] and x['locator'] for x in semantic['results'])
+            for hit in semantic['results']:
+                pieces=hit['evidences']
+                assert 1<=len(pieces)<=4 and pieces[0]['chunk_id']==hit['chunk_id']
+                assert len({x['chunk_id'] for x in pieces})==len(pieces)
+                assert all(x['text'] and x['locator'] for x in pieces)
         assert get('/api/semantic?purpose=birth&age=30')[0]==400
         status,payload=get('/api/embedding-status')
         assert status==200 and json.loads(payload)['coverage']['backend']=='postgresql'
