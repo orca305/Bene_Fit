@@ -17,6 +17,7 @@
 - [공식 데이터 소스 조사와 검증 계획](docs/DATA_SOURCES.md)
 - [RAG 및 기술 후보](docs/ARCHITECTURE.md)
 - [RTX 4070 Ti 임베딩 모델 실측 비교](docs/EMBEDDING_GPU_COMPARISON.md)
+- [전체 코퍼스 검색 평가 기준선](docs/SEARCH_EVALUATION.md)
 - [PostgreSQL DB 설계·ERD·이전 계획](docs/DATABASE.md)
 - **[DB 구성도 · 실제 테이블·PK·FK ERD](docs/DB_ERD.md)**
 - [오로르 기준 코드·DB 컨벤션](docs/CONVENTIONS.md)
