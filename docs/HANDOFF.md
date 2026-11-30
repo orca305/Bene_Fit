@@ -1,5 +1,7 @@
 # 인수인계
 
+첨부 원문 최신 후속은 [NOTICE_ATTACHMENT_REVIEW.md](NOTICE_ATTACHMENT_REVIEW.md). PDF에서 기준일·완화 범위8항목을 확인해 부분 근거로 연결했다. 전체 자격·규칙·회차 승인과 구분한다.
+
 최신 공고 검토 연결은 [NOTICE_REVIEW.md](NOTICE_REVIEW.md). 행복주택 후보40건과 공식 페이지 일정 충돌 진단을 추가했다. 다음은 첨부 공고문/정정 범위 확인이며 기준일·회차·규칙 승인은 하지 않았다.
 
 최신 후속은 [조건 계산과 질문 연결](RULE_ENGINE.md), [데스크탑 시작점](DESKTOP_HANDOFF.md)이다. 실제 사실1개·질문 연결1개·승인0개. 별도 DB 복원 검증을 완료했다. 아래0개/복원 미검사 표기는 과거 기록이다.

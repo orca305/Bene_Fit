@@ -24,6 +24,7 @@
 - [행복주택 규칙 검토 자료](docs/RULE_REVIEW_PACKET.md)
 - [사실·질문 연결과 브라우저 조건 계산](docs/RULE_ENGINE.md)
 - [행복주택 공고·일정·기준일 검토 연결](docs/NOTICE_REVIEW.md)
+- [행복주택 첨부 PDF 기준일·완화 범위 검토](docs/NOTICE_ATTACHMENT_REVIEW.md)
 - [대전 지인 사용성 테스트 준비](docs/USER_TEST_PLAN.md)
 - [PostgreSQL DB 설계·ERD·이전 계획](docs/DATABASE.md)
 - **[DB 구성도 · 실제 테이블·PK·FK ERD](docs/DB_ERD.md)**

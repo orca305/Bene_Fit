@@ -101,6 +101,9 @@ def for_program(db,identifier):
             if lh_identity(page['url'])!=lh_identity(item['source_url']):continue
             item['page_review']={'sha256':page['sha256'],'exported_at':report['exported_at'],
                 'periods':page['application_period_observations'],'conflict':report['page_date_conflict']}
+            from review_notice_attachment import current_annotation
+            annotation=current_annotation(report)
+            if annotation:item['page_review']['attachment']=annotation
             if report['page_date_conflict']:item['blockers'].append('공식 페이지 내 접수 일정 충돌·첨부 확인 필요')
         except (KeyError,ValueError,TypeError):continue
     return {'candidates':items,'notice':'수집 시점의 행복주택 공고 후보입니다. 거주 지역 적용·현재 접수·자격 기준일은 확인 전입니다.'}

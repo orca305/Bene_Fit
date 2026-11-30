@@ -1,0 +1,17 @@
+{
+  "notice_id": "lh:2015122300021149:03:06:10",
+  "file_id": "69617331",
+  "sha256": "7d6c8da2fe97bf275a7bf2a04070e03c087c2314fe6983aba65c9fc1fc819c42",
+  "page_count": 25,
+  "reference_date": "2026-11-18",
+  "findings": [
+    {"id":"reference_date","page":1,"anchors":["모집공고일은 2026.11.18.","판단 기준일"],"label":"첨부가 입주자격 판단 기준일을 명시함","scope":"this_notice"},
+    {"id":"income_excluded","page":7,"section":"4-2. 청년 계층","anchors":["해당 세대의 소득요건 배제"],"label":"이번 모집의 청년 계층은 소득 요건 제외","scope":"initial_youth"},
+    {"id":"total_assets_excluded","page":7,"section":"4-2. 청년 계층","anchors":["총자산가액 요건은 배제하나"],"label":"청년 계층 총자산 요건은 제외되지만 자동차 조건은 별도","scope":"initial_youth"},
+    {"id":"car_limit","page":7,"section":"4-2. 청년 계층","anchors":["자동차가액이 4,542만원 이하"],"label":"청년 계층 자동차가액 상한은 4,542만원","scope":"initial_youth"},
+    {"id":"early_career_years","page":7,"section":"4-2. 청년 계층","anchors":["기간이 총 7년 이내인 자"],"label":"사회초년생 경로의 소득 업무 기간 상한은 7년","scope":"early_career_alternative"},
+    {"id":"college_car_exception","page":7,"section":"4-1. 대학생 계층","anchors":["신청자 본인이 자동차가액 산출대상 자동차를 소유하고 있지 않을 것"],"label":"대학생 계층은 해당 자동차 미소유 조건으로 청년 경로와 다름","scope":"initial_college"},
+    {"id":"renewal_scope","page":2,"anchors":["3회차부터는 일반조건 충족"],"label":"최초 모집의 완화 조건을 재계약 전체에 확장할 수 없음","scope":"renewal_separate_review"},
+    {"id":"mobile_application_window","page":10,"section":"[모바일 신청방법]","anchors":["‘26.11.30.(월) 10:00~12.2.(수) 16:00"],"label":"첨부의 모바일 접수 안내는 11월30일10시부터 12월2일16시까지","scope":"mobile_application_window"}
+  ]
+}

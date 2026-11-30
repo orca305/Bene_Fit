@@ -76,10 +76,22 @@ if(typeof document!=="undefined") {
     for(const item of items) {
      const section=make("section");section.append(make("h3",item.title),make("p",item.regions.join(" · ")||"지역 미확인"));
      for(const [key,label] of Object.entries(labels))section.append(make("p",label+": "+(item.dates[key]||"미확인·충돌 여부 확인 필요")));
-     section.append(make("p","자격 판단 기준일: 미확정 · 접수일을 기준일로 대입하지 않습니다."));
+     section.append(make("p","규칙 적용 기준일: 연결 미승인 · 접수일을 기준일로 대입하지 않습니다."));
      if(item.page_review){
       section.append(make("p",item.page_review.conflict?"공식 페이지 일정 충돌 · 공고문 첨부와 기관 확인 필요":"공식 페이지 일정 검토 자료 · 자격 기준일은 미확정"));
       for(const period of item.page_review.periods)section.append(make("p",period.label+": "+(period.start||"날짜 미확인")+" ~ "+(period.end||"날짜 미확인")));
+      const attachment=item.page_review.attachment;
+      if(attachment){
+       const details=make("details");details.append(make("summary","첨부 PDF에서 확인한 기준일·완화 항목"),
+        make("p",attachment.notice),make("p","첨부 명시 기준일: "+attachment.observed_reference_date+" · 규칙 적용은 미승인"));
+       for(const finding of attachment.findings){details.append(make("h4",finding.label));
+        for(const evidence of finding.evidence)details.append(make("p","PDF "+evidence.page+"쪽"),make("blockquote",evidence.quote));}
+       details.append(make("small","첨부 SHA256: "+attachment.pdf_sha256));section.append(details);
+       if(/^\d+$/.test(attachment.file_id)){
+        const link=make("a","공식 첨부 PDF 확인");link.href="https://apply.lh.or.kr/lhapply/lhFile.do?fileid="+attachment.file_id;
+        link.target="_blank";link.rel="noopener noreferrer";details.append(link);
+       }
+      }
      }
      const list=make("ul");for(const reason of item.blockers)list.append(make("li",reason));section.append(list);
      const provenance=make("details");provenance.append(make("summary","일정 원천과 충돌 관측 보기"));
