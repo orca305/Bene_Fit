@@ -1,5 +1,9 @@
 # PostgreSQL 실행·이전 기록
 
+## 최신 백업 복원 확인 (2026-12-01)
+
+`D:/Bene_Fit/backups/bene_fit-rule-pilot-20261130.dump`(SHA256 `08014b27e64eaabb2c5c4e8182a035f399f302fe2b5260e74a0d27aebf169eb1`)를 별도 DB `bene_fit_restorecheck_20261201`에 `pg_restore --exit-on-error --no-owner --no-acl`로 복원했다(약1분53초). `verify_restore.py`의 원본 대조와 벡터77,681개 내용·생성시각 일치를 통과했고, 추가로 21개 테이블 전체 행577,906개의 행 해시가 운영 DB와 같았다. 질문 연결 후 상태(fact_def1)가 복원됐다. 시험용 DB는 보존했으며 운영 DB는 바꾸지 않았다. 이 결과는 해당 시점의 비교다. 첨부 원본(`data/review`)과 모델·설정 파일은 덤프에 없다.
+
 ## 별도 DB 복원 확인 (2026-11-30)
 
 `D:/Bene_Fit/backups/bene_fit-evidence-20261130.dump`를 같은 D 드라이브 컨테이너 안의 별도 DB `bene_fit_restorecheck_20261130`에 복원했다. `pg_restore --exit-on-error` 성공 후 원본 전량 대조와 운영 DB 대비77,681개 벡터의 내용 해시·생성시각 일치를 확인했다. 복원 DB는 나이 질문 연결 전 시점(fact_def0), 운영 DB는 연결 후(fact_def1)이며 이 차이는 의도된 것이다. 복원용 DB는 보존했고 운영 DB를 덮어쓰지 않았다.

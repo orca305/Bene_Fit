@@ -86,7 +86,8 @@ Git만 받아서는 데이터·모델·비공개 설정이 복구되지 않는�
 - 질문 연결 후 최신 PG 덤프: `D:/Bene_Fit/backups/bene_fit-rule-pilot-20261130.dump`,446,858,689bytes. 그 이후 DB 변경 없음.
 - 별도 DB 복원을 실제 검증한 덤프: `bene_fit-evidence-20261130.dump`,446,858,030bytes.
 - 복원 DB bene_fit_restorecheck_20261130에서 원본 전량 대조와 벡터77,681개 내용 해시/생성시각 일치를 확인했다. 이 덤프는 질문 연결 전 시점이라 fact_def0이고 운영 DB는1이다.
-- 새 rule-pilot 덤프를 직접 복원 시험했다고 기록하지 않는다. 상세 절차는 [POSTGRES_OPERATIONS.md](POSTGRES_OPERATIONS.md).
+- 2026-12-01 rule-pilot 덤프를 `bene_fit_restorecheck_20261201`에 복원해 원본 대조·벡터·21개 테이블 전체 행 일치를 확인했다. 상세 절차는 [POSTGRES_OPERATIONS.md](POSTGRES_OPERATIONS.md).
+- 첨부 적재·회차·검증기 설계는 [NOTICE_ROUND_LOADING_DESIGN.md](NOTICE_ROUND_LOADING_DESIGN.md)다. 검증기 범위 분리 전에는 회차·첨부를 적재하지 않는다. 적재하면 제도 증분 갱신이 롤백된다.
 
 ```powershell
 .venv-embedding\Scripts\python.exe scripts/test_notice_attachment.py
