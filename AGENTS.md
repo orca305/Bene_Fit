@@ -8,6 +8,7 @@
 - 공통코드는 자기참조 cmmn_cd와 cmmn_cd_hist로 관리한다. API에는 의미형 코드를 전달한다.
 - 업무 삭제는 del_yn/del_dttm/del_id를 갱신한다. SQL DELETE나 물리 ON DELETE CASCADE를 사용하지 않는다. 공개 조회에서 삭제된 부모와 자식을 제외한다. 개인정보 파기는 별도 정책이다.
 - 원문·가공 조각·규칙·임베딩을 분리한다. 원문과 승인 규칙의 내용은 새 버전으로 남긴다. 미검토 초안으로 자격을 확정하지 않는다.
+- 조건 계산은 web/rules.js에서 개인 답변을 전송하지 않고 실행한다. 현재 사실/질문 연결은 행복주택 나이 상한 초안1개이며 승인0개다. 프로필의 현재 나이를 모집공고일 기준 신청자 나이로 대입하지 않는다. test_rules.cjs와 test_rule_packet.py 및 docs/RULE_ENGINE.md를 따른다.
 - 개인정보는 현재 선택형 브라우저 암호화 보관을 유지한다. 개인 답변·API 키·DB 비밀번호를 코드/Git/임베딩에 넣지 않는다.
 - 기존 SQLite는 이전 검증 자료로 보존한다. 웹은 PostgreSQL을 읽는다. 선택 모델은 KURE-v3 1024차원이다. GPU float16/배치8로 생성하고 CPU float32로 온라인 질의를 처리한다. PG pgvector 생성·재개·검색은 scripts/pg_embeddings.py를 사용한다. 고유 입력77,681개/설명 조각77,683개 전체 생성·활성화 완료. 증분 갱신은 scripts/sync_postgres.py를 사용하며 초기 importer를 기존 DB에 다시 실행하지 않는다. 기존 SQLite 생성기를 실행하지 않는다.
 - DB 변경 시 DDL·마이그레이션·접근 코드·문서를 함께 갱신한다. 스키마 검사는 test_postgres_schema.cjs, 실제 데이터 대조는 migrate_postgres.py --verify, 읽기 API는 test_pg_catalog.py로 확인한다. 테스트와 실데이터의 작업 범위를 구분한다.

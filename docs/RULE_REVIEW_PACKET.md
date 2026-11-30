@@ -2,6 +2,8 @@
 
 검토 대상: `gov24:999000000026` / 행복주택 공급. 실제 승인은 하지 않았다.
 
+후속: [사실·질문 연결과 계산](RULE_ENGINE.md). 현재 사실 정의1개·규칙 질문 연결1개이며, 나이 상한 초안 하나만 연결했다. 아래0개 기록은 연결 전 상태다. 내보내기의 typed_rules에 전체 노드·질문·현재 근거를 포함한다.
+
 ```powershell
 .venv-embedding\Scripts\python.exe scripts/export_rule_review.py gov24:999000000026
 ```

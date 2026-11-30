@@ -4,6 +4,8 @@
 
 전국 공통 주거·복지 제도부터 시작하고, 이후 지역별 혜택으로 확장합니다. 초기 사용성 검증은 대전 지인 중심으로 진행합니다.
 
+제도 상세에서 조건 검토 상태를 확인할 수 있습니다. 사실·선택 질문 연결과 브라우저 조건 계산기를 구현했으며, 현재 실제 규칙은 미승인이라 자격을 계산하지 않습니다. [구현 범위와 검증](docs/RULE_ENGINE.md).
+
 현재는 로컬 개발용 프로토타입입니다. 공공데이터를 PostgreSQL 17로 이전하고 웹 목록·상세 조회를 연결했습니다. 선택형 가족 탐색과 원문 근거를 제공하며 개인정보는 선택 시 브라우저에 암호화 저장합니다. KURE-v3 의미 검색을 PostgreSQL pgvector에 연결했습니다. 수집된 설명 조각77,683개를 고유 벡터77,681개로 검색하며 원문 근거와 위치를 제공합니다. 자동 자격 판정은 미구현입니다. 로컬 모델이 검증된 원문 인용을 선별하는 요약을 제공하며 자유서술형 생성 답변과 구분합니다.
 
 선택 임베딩 모델은 KURE-v3 1024차원/GPU float16입니다. 실제 비교 결과와 정리 상태는 [GPU 실측 보고서](docs/EMBEDDING_GPU_COMPARISON.md)를 참고하세요. 대량 생성은 GPU float16/배치8, 온라인 검색어는 CPU float32로 처리합니다. 실행·재개 방법은 [PostgreSQL 임베딩](docs/POSTGRES_EMBEDDINGS.md)을 참고하세요.
@@ -20,6 +22,7 @@
 - [전체 코퍼스 검색 평가 기준선](docs/SEARCH_EVALUATION.md)
 - [추가 근거·요약·증분 갱신 진행 기록](docs/SEQUENTIAL_DEVELOPMENT.md)
 - [행복주택 규칙 검토 자료](docs/RULE_REVIEW_PACKET.md)
+- [사실·질문 연결과 브라우저 조건 계산](docs/RULE_ENGINE.md)
 - [대전 지인 사용성 테스트 준비](docs/USER_TEST_PLAN.md)
 - [PostgreSQL DB 설계·ERD·이전 계획](docs/DATABASE.md)
 - **[DB 구성도 · 실제 테이블·PK·FK ERD](docs/DB_ERD.md)**

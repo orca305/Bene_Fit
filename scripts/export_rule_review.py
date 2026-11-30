@@ -5,6 +5,7 @@ from pathlib import Path
 import sys
 from pg_db import ROOT,connect
 from pg_catalog import records
+from rule_packet import packet
 
 
 def export(identifier):
@@ -37,7 +38,7 @@ def export(identifier):
                 'node_count':len(nodes),'draft_examples':[
                     {'node_id':str(n[0]),'type':n[1],'subject':n[2],'fact':n[3],'operator':n[4],
                      'candidate':n[6],'current_evidence_count':n[7]} for n in nodes[:12]]})
-        return {'record':record,'rules':packets,'eligibility_verified':False,
+        return {'record':record,'rules':packets,'typed_rules':packet(db,identifier),'eligibility_verified':False,
                 'notice':'검토 자료이며 자격 판정·규칙 승인 결과가 아닙니다.'}
 
 

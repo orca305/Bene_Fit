@@ -80,7 +80,7 @@ def layout(title, body, active="/"):
         nav += f'<a href="{path}"{current}><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">{icon}</svg>{label}</a>'
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="내 조건에 맞는 생활 혜택을 발견하는 Bene_Fit">
-<title>{esc(title)} · Bene_Fit</title><link rel="stylesheet" href="/styles.css"><script src="/profile_crypto.js" defer></script><script src="/app.js" defer></script><script src="/guided.js" defer></script>
+<title>{esc(title)} · Bene_Fit</title><link rel="stylesheet" href="/styles.css"><script src="/profile_crypto.js" defer></script><script src="/app.js" defer></script><script src="/guided.js" defer></script><script src="/rules.js" defer></script>
 </head><body><aside class="sidebar"><a class="brand" href="/"><span class="logo">BF</span><span>Bene<em>_Fit</em></span></a>
 <p class="brand-sub">Your Benefits, Your Best Friend.</p><div class="nav-label">MY BENEFITS</div><nav aria-label="주요 메뉴">{nav}</nav>
 <div class="sidebar-bottom">내 삶에 딱 맞는 혜택<br>가장 가까운 생활 혜택 친구.</div></aside><div class="app">
@@ -110,6 +110,7 @@ def detail(record):
     if not record["detail_available"]:
         body+='<div class="note">상세 정보를 아직 수집하지 못했습니다. 현재는 목록의 요약 정보이며, 누락 항목은 공식 안내에서 확인해 주세요.</div>'
     body+='<div class="note">적용 지역과 신청 자격은 검증 전입니다. 신청 기한이 표시되어 있어도 현재 접수 중이라는 뜻은 아닙니다.</div>'
+    body+=f'<section class="panel" id="rule-check" data-record-id="{esc(record["id"])}"><h2>조건 검토 상태</h2><button type="button" id="load-rule-check" class="secondary">검토 상태 확인</button><div id="rule-check-output" role="status" aria-live="polite"></div></section>'
     for field,label in LABELS.items():
         if field in ("target","criteria","benefit","application","documents","deadline") or f.get(field):
             value=f.get(field)
@@ -188,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
         try:
             parsed=urlsplit(self.path)
             params=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=12)
-            if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/progress.js"):
+            if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/progress.js","/rules.js"):
                 content_type = "text/css; charset=utf-8" if parsed.path.endswith(".css") else "text/javascript; charset=utf-8"
                 return self.respond(200,(WEB/parsed.path[1:]).read_text(encoding="utf-8-sig"),content_type)
             if parsed.path == '/progress':
@@ -213,6 +214,13 @@ class Handler(BaseHTTPRequestHandler):
                     progress={}
                 runtime={'query_ready':pg_embeddings.QUERY_READY.is_set()} if self.use_postgres else {}
                 return self.respond(200,json.dumps({'coverage':coverage,'progress':progress,'runtime':runtime}), 'application/json; charset=utf-8')
+            if parsed.path == '/api/rules':
+                if set(params)!={'id'} or len(params['id'])!=1 or not 1<=len(params['id'][0])<=120:
+                    raise ValueError('제도 ID만 전송할 수 있습니다.')
+                from rule_packet import packet
+                with pg_connect() as rule_db:
+                    result=packet(rule_db,params['id'][0])
+                return self.respond(200 if result else 404,json.dumps(result or {'message':'현재 제도를 찾을 수 없습니다.'},ensure_ascii=False),'application/json; charset=utf-8')
             if parsed.path == '/api/semantic':
                 query=semantic_query(params)
                 if self.use_postgres:

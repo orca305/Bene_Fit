@@ -6,7 +6,7 @@ import psycopg
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def connect():
+def connect(*, database=None):
     values = {}
     path = ROOT / '.env.postgres'
     if path.exists():
@@ -18,7 +18,7 @@ def connect():
     def setting(key, fallback=''):
         return os.environ.get(key, values.get(key, fallback))
     return psycopg.connect(host=setting('PGHOST', '127.0.0.1'), port=setting('PGPORT', '55432'),
-        dbname=setting('PGDATABASE', setting('POSTGRES_DB', 'bene_fit')),
+        dbname=database or setting('PGDATABASE', setting('POSTGRES_DB', 'bene_fit')),
         user=setting('PGUSER', setting('POSTGRES_USER', 'bene_fit')),
         password=setting('PGPASSWORD', setting('POSTGRES_PASSWORD')),
         connect_timeout=10, autocommit=True)

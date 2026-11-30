@@ -1,5 +1,13 @@
 # PostgreSQL 실행·이전 기록
 
+## 별도 DB 복원 확인 (2026-11-30)
+
+`D:/Bene_Fit/backups/bene_fit-evidence-20261130.dump`를 같은 D 드라이브 컨테이너 안의 별도 DB `bene_fit_restorecheck_20261130`에 복원했다. `pg_restore --exit-on-error` 성공 후 원본 전량 대조와 운영 DB 대비77,681개 벡터의 내용 해시·생성시각 일치를 확인했다. 복원 DB는 나이 질문 연결 전 시점(fact_def0), 운영 DB는 연결 후(fact_def1)이며 이 차이는 의도된 것이다. 복원용 DB는 보존했고 운영 DB를 덮어쓰지 않았다.
+
+재검증은 `.venv-embedding/Scripts/python.exe scripts/verify_restore.py --database bene_fit_restorecheck_20261130`이다. 이 명령은 두 연결 모두 읽기 전용으로 설정하고 운영 DB와 같은 이름을 거절한다. 향후 원본/벡터가 바뀌면 이전 백업과의 불일치로 실패할 수 있다. 현재 검증기는 미승인 추출 초안의 원본 보존을 검사하므로 승인 규칙이 생긴 뒤에는 별도 이력 대조가 필요하다.
+
+초안 질문 연결 후 새 백업은 `D:/Bene_Fit/backups/bene_fit-rule-pilot-20261130.dump`다. 이 새 덤프 생성/복사와 이전 evidence 덤프의 실제 복원 검증을 구분한다.
+
 2026-11-30 최신: 백업 후 정규화 자료의 새 버전119개를 scripts/sync_postgres.py --apply로 증분 적재했다. 재실행 pending0·전체 검증·실패 롤백 검사를 통과했다. 초기 importer를 재실행하지 않는다. 현재 벡터77,681개이며007_search_cache.sql과 D 드라이브 Compose의1GB 버퍼를 사용한다. 실행 순서와 백업 경로는 [순차 개발 기록](SEQUENTIAL_DEVELOPMENT.md)을 따른다. 승인 규칙이 생긴 뒤의 갱신 조정은 별도 구현해야 한다.
 
 2026-11-28 최신: PG17.12 + pgvector0.8.7, 기본20개와 emb_vector를 합해 실제21개 테이블. KURE-v3 1024차원77,201벡터 생성·검색 활성화 완료. 아래 이전 기록과 구분하며 실행은 [POSTGRES_EMBEDDINGS.md](POSTGRES_EMBEDDINGS.md)를 따른다.
