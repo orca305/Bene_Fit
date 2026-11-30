@@ -68,6 +68,30 @@ if(typeof document!=="undefined") {
    const response=await fetch("/api/rules?"+new URLSearchParams({id:mount.dataset.recordId}),{credentials:"omit",cache:"no-store"});
    if(!response.ok)throw Error("rules");
    const packet=await response.json();out.replaceChildren(make("p",packet.notice));
+   if(packet.housing_notices) {
+    const review=make("details"),items=packet.housing_notices.candidates;
+    review.append(make("summary","공고별 일정·검토 항목 보기 ("+items.length+"건)"),make("p",packet.housing_notices.notice));
+    if(!items.length)review.append(make("p","현재 수집 범위에 공고 후보가 없습니다. 해당 지역의 공고가 없다는 뜻은 아닙니다."));
+    const labels={published_date:"원천 공고일",listed_date:"목록 게시일",application_start:"접수 시작일",application_end:"접수 종료일"};
+    for(const item of items) {
+     const section=make("section");section.append(make("h3",item.title),make("p",item.regions.join(" · ")||"지역 미확인"));
+     for(const [key,label] of Object.entries(labels))section.append(make("p",label+": "+(item.dates[key]||"미확인·충돌 여부 확인 필요")));
+     section.append(make("p","자격 판단 기준일: 미확정 · 접수일을 기준일로 대입하지 않습니다."));
+     if(item.page_review){
+      section.append(make("p",item.page_review.conflict?"공식 페이지 일정 충돌 · 공고문 첨부와 기관 확인 필요":"공식 페이지 일정 검토 자료 · 자격 기준일은 미확정"));
+      for(const period of item.page_review.periods)section.append(make("p",period.label+": "+(period.start||"날짜 미확인")+" ~ "+(period.end||"날짜 미확인")));
+     }
+     const list=make("ul");for(const reason of item.blockers)list.append(make("li",reason));section.append(list);
+     const provenance=make("details");provenance.append(make("summary","일정 원천과 충돌 관측 보기"));
+     for(const observation of item.observations)provenance.append(make("p",observation.source+" · "+observation.field+": "+
+      (observation.value||"미확인")+" · 수집 "+observation.checked_at+" · 스냅샷 "+observation.snapshot_id+" · 행 "+observation.row_index));
+     section.append(provenance);
+     if(item.source_url){const url=new URL(item.source_url);if(url.protocol==="https:" && url.hostname==="apply.lh.or.kr"){
+      const link=make("a","공식 공고에서 원문·정정 내용 확인");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";section.append(link);}}
+     review.append(section);
+    }
+    out.append(review);
+   }
    if(!packet.rules.length)out.append(make("p","아직 검토할 조건이 준비되지 않았습니다. 공식 안내를 확인해 주세요."));
    for(const rule of packet.rules) {
     const section=make("section");out.append(section);
