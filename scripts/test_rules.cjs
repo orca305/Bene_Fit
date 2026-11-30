@@ -1,5 +1,13 @@
 "use strict";
-const assert=require("node:assert/strict"),{evaluate}=require("../web/rules.js");
+const assert=require("node:assert/strict"),{evaluate,noticeFlags}=require("../web/rules.js");
+{
+ const item={id:"old",dates:{application_end:"2026-11-30"}};
+ assert.deepEqual(noticeFlags(item,{},"2026-11-30"),[],"the end date itself is not past");
+ assert.deepEqual(noticeFlags(item,{},"2026-12-01"),[{type:"ended",end:"2026-11-30"}]);
+ assert.deepEqual(noticeFlags(item,{old:"new"},"2026-11-01"),[{type:"newer",id:"new"}]);
+ assert.deepEqual(noticeFlags(item,{old:null},"2026-11-01"),[{type:"newer",id:null}]);
+ for(const end of [null,undefined,"2026-02-30"])assert.deepEqual(noticeFlags({id:"x",dates:{application_end:end}},{},"2026-12-01"),[]);
+}
 const evidence=[{chunk_id:"synthetic",quote:"Synthetic age condition only",valid:true}];
 const leaf=(id="age",parent=null)=>({id,parent,type:"condition",fact:"age_at_notice_years",subject:"applicant",operator:"gte",value:19,evidence,
  questions:[{id:"applicant-age",type:"number",unit:"years",comparable:true,options:[]}]});

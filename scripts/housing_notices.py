@@ -85,12 +85,38 @@ def candidates(snapshots):
     return sorted(output,key=lambda g:(g['dates']['published_date'] or '',g['id']),reverse=True)
 
 
+def newer_notices(snapshots):
+    """Older candidate id -> latest candidate id (None if unclear), only from MyHome beforePblancId links."""
+    keys={};links=[]
+    for source,_,_,rows in snapshots:
+        if source!='myhome':continue
+        for row in rows:
+            identity=lh_identity(row.get('url',''))
+            if row.get('suplyTyNm')!='행복주택' or not identity:continue
+            key='lh:'+':'.join(identity)
+            keys.setdefault(str(row.get('pblancId')),set()).add(key)
+            if row.get('beforePblancId'):links.append((str(row['beforePblancId']),key))
+    direct={}
+    for before,key in links:
+        older=keys.get(before,set())
+        if len(older)==1 and key not in older:direct.setdefault(next(iter(older)),set()).add(key)
+    result={}
+    for start in direct:
+        current=start;seen=set()
+        while current not in seen and len(direct.get(current,()))==1:
+            seen.add(current);current=next(iter(direct[current]))
+        # A branch or a cycle still has unresolved successors.
+        result[start]=None if current in direct else current
+    return result
+
+
 def for_program(db,identifier):
     if identifier!=PILOT:return None
     snapshots=db.execute('''SELECT r.src_cd,s.id,s.fetch_dttm,s.raw_json
         FROM bene_fit.active_src_snapshot s JOIN bene_fit.src_record r ON r.id=s.src_record_id
         WHERE r.type_cd='notice' AND r.src_cd IN ('lh-notice','myhome') ORDER BY r.src_cd,r.id,s.id''').fetchall()
-    items=candidates((source,sid,checked,payload['rows']) for source,sid,checked,payload in snapshots)
+    observed=[(source,sid,checked,payload['rows']) for source,sid,checked,payload in snapshots]
+    items=candidates(observed)
     for item in items:
         path=review_path(item['id'])
         if not path.exists():continue
@@ -106,4 +132,6 @@ def for_program(db,identifier):
             if annotation:item['page_review']['attachment']=annotation
             if report['page_date_conflict']:item['blockers'].append('공식 페이지 내 접수 일정 충돌·첨부 확인 필요')
         except (KeyError,ValueError,TypeError):continue
-    return {'candidates':items,'notice':'수집 시점의 행복주택 공고 후보입니다. 거주 지역 적용·현재 접수·자격 기준일은 확인 전입니다.'}
+    # Kept beside the candidates: a stored page review must still match its candidate exactly.
+    return {'candidates':items,'newer':newer_notices(observed),
+            'notice':'수집 시점의 행복주택 공고 후보입니다. 거주 지역 적용·현재 접수·자격 기준일은 확인 전입니다.'}

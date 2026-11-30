@@ -56,7 +56,14 @@ const BFRules=(()=>{
     reason:rule.coverage==="complete"?"reviewed_conditions":"partial_coverage",conditions,missing_questions:[...missing]};
   } catch(error) {return unknown(error.message);}
  }
- return {evaluate};
+ // Collected facts only: neither flag says that a notice is currently open.
+ function noticeFlags(item,newer={},today) {
+  const flags=[],end=item.dates && item.dates.application_end;
+  if(Object.hasOwn(newer,item.id))flags.push({type:"newer",id:newer[item.id]});
+  if(date(end) && date(today) && end<today)flags.push({type:"ended",end});
+  return flags;
+ }
+ return {evaluate,noticeFlags};
 })();
 if(typeof module!=="undefined")module.exports=BFRules;
 if(typeof document!=="undefined") {
@@ -73,8 +80,21 @@ if(typeof document!=="undefined") {
     review.append(make("summary","공고별 일정·검토 항목 보기 ("+items.length+"건)"),make("p",packet.housing_notices.notice));
     if(!items.length)review.append(make("p","현재 수집 범위에 공고 후보가 없습니다. 해당 지역의 공고가 없다는 뜻은 아닙니다."));
     const labels={published_date:"원천 공고일",listed_date:"목록 게시일",application_start:"접수 시작일",application_end:"접수 종료일"};
+    const today=new Date(Date.now()+9*60*60*1000).toISOString().slice(0,10);
+    const officialLink=(value,text)=>{
+     if(!value)return null;const url=new URL(value);if(url.protocol!=="https:" || url.hostname!=="apply.lh.or.kr")return null;
+     const link=make("a",text);link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";return link;
+    };
     for(const item of items) {
      const section=make("section");section.append(make("h3",item.title),make("p",item.regions.join(" · ")||"지역 미확인"));
+     for(const flag of BFRules.noticeFlags(item,packet.housing_notices.newer,today)) {
+      const note=make("p",flag.type==="ended"?"수집된 접수 종료일("+flag.end+")이 지났어요. 연장·재공고는 공식 안내에서 확인해 주세요.":
+       "이 공고 뒤에 수집된 정정 공고가 있어요. 최신 내용을 확인해 주세요.");
+      note.className="notice-flag";
+      if(flag.type==="newer"){const latest=items.find(x=>x.id===flag.id),link=latest && officialLink(latest.source_url,"수집된 최신 정정 공고 열기");
+       if(link)note.append(" ",link);}
+      section.append(note);
+     }
      for(const [key,label] of Object.entries(labels))section.append(make("p",label+": "+(item.dates[key]||"미확인·충돌 여부 확인 필요")));
      section.append(make("p","규칙 적용 기준일: 연결 미승인 · 접수일을 기준일로 대입하지 않습니다."));
      if(item.page_review){
@@ -98,8 +118,7 @@ if(typeof document!=="undefined") {
      for(const observation of item.observations)provenance.append(make("p",observation.source+" · "+observation.field+": "+
       (observation.value||"미확인")+" · 수집 "+observation.checked_at+" · 스냅샷 "+observation.snapshot_id+" · 행 "+observation.row_index));
      section.append(provenance);
-     if(item.source_url){const url=new URL(item.source_url);if(url.protocol==="https:" && url.hostname==="apply.lh.or.kr"){
-      const link=make("a","공식 공고에서 원문·정정 내용 확인");link.href=url.href;link.target="_blank";link.rel="noopener noreferrer";section.append(link);}}
+     const source=officialLink(item.source_url,"공식 공고에서 원문·정정 내용 확인");if(source)section.append(source);
      review.append(section);
     }
     out.append(review);

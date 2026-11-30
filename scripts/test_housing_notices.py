@@ -1,5 +1,5 @@
 """Dates, grouping, corrections and official HTML conflicts without live requests."""
-from housing_notices import candidates,date_value,lh_identity
+from housing_notices import candidates,date_value,lh_identity,newer_notices
 from review_notice_page import review
 
 URL='https://apply.lh.or.kr/lhapply/apply/wt/wrtanc/selectWrtancInfo.do?panId=123&ccrCnntSysDsCd=03&uppAisTpCd=06&aisTpCd=10'
@@ -26,6 +26,18 @@ def main():
     assert len(same_title)==2
     wrong=candidates([('lh-notice','s1','checked',[{**lh,'PAN_ID':'456'}]),('myhome','s2','checked',[home])])
     assert len(wrong)==2 and any(x['source_url'] is None for x in wrong)
+    def linked(pid,pan,before=None):
+        return {**home,'pblancId':pid,'beforePblancId':before,'url':URL.replace('panId=123',f'panId={pan}')}
+    def newer(*rows):return newer_notices([('myhome','s','checked',list(rows))])
+    def key(pan):return f'lh:{pan}:03:06:10'
+    chain=[linked('1','101'),linked('2','102','1'),linked('3','103','2')]
+    assert newer(*chain)=={key(101):key(103),key(102):key(103)}
+    assert newer(linked('2','102','1'))=={}, 'an uncollected predecessor is not invented'
+    assert newer(linked('1','101'),linked('2','101','1'))=={}, 'same official notice is not superseded'
+    assert newer(linked('1','101'),linked('2','102','1'),linked('3','103','1'))=={key(101):None}
+    assert newer(linked('1','101','2'),linked('2','102','1'))=={key(101):None,key(102):None}
+    assert newer(linked('1','101'),linked('1','109'),linked('2','102','1'))=={}, 'ambiguous predecessor'
+    assert newer_notices([('lh-notice','s','checked',[lh])])=={}
     html='<script>접수기간 : 2000.01.01 ~ 2000.01.02</script><p>접수기간 : 2026.11.30 ~ 2026.12.02</p><p>접수시간은 2026년 08월 18일 10:00 ~ 2026년 08월 19일 17:00</p>'
     packet=review(item,html.encode(),URL)
     assert packet['page_date_conflict'] and len(packet['official_page']['application_period_observations'])==2

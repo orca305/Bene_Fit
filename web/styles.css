@@ -9,3 +9,5 @@
 #question-title:focus{outline:none}
 #family-unlock,#save-family-panel{max-width:760px}
 #guided-search .benefit-card>button{margin-top:15px}
+#rule-check{overflow-wrap:anywhere}
+.notice-flag{border-left:4px solid #d69c23;background:#fdf6e6;padding:8px 12px;font-weight:700}
