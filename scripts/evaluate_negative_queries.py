@@ -80,7 +80,8 @@ def main():
     args=parser.parse_args()
     if args.base.split('//')[-1].split(':')[0] not in ('127.0.0.1','localhost'):
         parser.error('Only a loopback server is measured')
-    raw=args.cases.read_bytes();cases=json.loads(raw);digest=hashlib.sha256(raw).hexdigest()
+    # Git may check the questions out with CRLF; hash the content, not the line endings.
+    raw=args.cases.read_bytes().replace(b'\r\n',b'\n');cases=json.loads(raw);digest=hashlib.sha256(raw).hexdigest()
     report={'cases_sha256':digest,'rows':[]}
     if args.output.exists():
         report=json.loads(args.output.read_text(encoding='utf-8'))
