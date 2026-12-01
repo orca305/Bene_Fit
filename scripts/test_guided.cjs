@@ -1,7 +1,8 @@
 "use strict";
 const assert=require("node:assert/strict");
-const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,fittedResults}=require("../web/guided.js");
+const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions}=require("../web/guided.js");
 const match=require("../web/app.js");
+const ids=list=>list.map(x=>x.row.id);
 const vault=require("../web/profile_crypto.js");
 async function main() {
  assert.equal(semanticParams({purpose:"housing",housingNeed:"repair",age:72,region:"대전",tenure:"own",role:"parent"}).toString(),"purpose=housing&intent=repair");
@@ -95,21 +96,32 @@ async function main() {
   assert.deepEqual(split.hidden.map(x=>x.row.id),["away","resident","neighbors","govaway"]);assert.equal(split.shown.length+split.hidden.length,rows.length);
   assert.ok(match.regionNote(rows.find(row=>row.id==="away"),"대전광역시").includes("서울특별시"));
   assert.equal(match.regionNote(rows[0],"대전광역시"),null);
-  // Other regions leave the list; lower-ranked candidates fill it without jumping the relevance order.
-  const hits=["away","govaway","nation","home","corp","move"].map((record_id,i)=>({record_id,cosine:0.9-i*0.1}));
-  const filtered=fittedResults(rows,{purpose:"housing",region:"대전광역시"},hits,3);
-  assert.deepEqual(filtered.matches.map(x=>x.row.id).sort(),["corp","home","nation"]);
-  assert.deepEqual(filtered.hidden,{region:2,age:0});
-  assert.deepEqual(filtered.all.map(x=>x.row.id).sort(),["away","govaway","nation"]);
-  // A short list is filled with this region's programs from the same field only.
+  // This region, central programs, programs to check and hidden ones are listed separately.
+  const withCentral=[...rows,{id:"ministry",source:"welfare-central",review_group:"national_candidate",fields:{name:"주거 중앙",category:"주거"}}];
+  const hits=["away","govaway","nation","home","corp","move","ministry"].map((record_id,i)=>({record_id,cosine:0.9-i*0.1}));
+  const split3=listResults(withCentral,{purpose:"housing",region:"대전광역시"},hits);
+  assert.deepEqual(ids(split3.hidden).sort(),["away","govaway"]);
+  assert.deepEqual(ids(split3.national),["ministry"]);
+  assert.ok(ids(split3.local).includes("home") && ["nation","corp","move"].every(id=>ids(split3.other).includes(id)));
+  // A short local list is filled with this region's programs from the same field only.
   const extra=[...rows,local("homehousing","대전광역시",{name:"주거 임대 지원"}),local("homeother","대전광역시",{name:"문화 행사",category:"문화"}),local("homemention","대전광역시",{name:"장학금",summary:"주거 임대 가정 우대",category:"주거"})];
-  const filled=fittedResults(extra,{purpose:"housing",region:"대전광역시"},[{record_id:"nation",cosine:0.5}],5);
-  assert.equal(filled.matches[0].row.id,"nation");
-  assert.deepEqual(filled.matches.slice(1).map(x=>x.row.id),["homehousing"]);
-  assert.ok(filled.matches.slice(1).every(x=>x.assessment==="확인 필요" && x.reasons[0]==="내 지역의 같은 분야 안내"));
-  assert.equal(fittedResults(extra,{region:"대전광역시"},[],5).matches.length,0);
-  const open=fittedResults(rows,{purpose:"housing"},hits,3);
-  assert.deepEqual(open.hidden,{region:0,age:0});assert.deepEqual(open.matches.map(x=>x.row.id),open.all.map(x=>x.row.id));
+  const filled=listResults(extra,{purpose:"housing",region:"대전광역시"},[{record_id:"nation",cosine:0.5}]);
+  assert.deepEqual(ids(filled.local),["homehousing"]);
+  assert.equal(filled.local[0].reasons.some(x=>x.includes("검색 근거")),false);
+  assert.equal(listResults(extra,{region:"대전광역시"},[]).local.length,0);
+  // Without a region nothing is excluded for it, and the central list is still shown.
+  const open=listResults(withCentral,{purpose:"housing"},hits);
+  assert.deepEqual([open.local.length,open.hidden.length,ids(open.national)],[0,0,["ministry"]]);
+  assert.equal(open.other.length,6);
+  // Each list holds at most twenty; hidden ones are all counted.
+  const many=Array.from({length:30},(_,i)=>({id:"n"+i,source:"welfare-central",review_group:"national_candidate",fields:{name:"주거 "+i}}));
+  assert.equal(listResults(many,{purpose:"housing"},many.map((row,i)=>({record_id:row.id,cosine:0.9-i*0.001}))).national.length,20);
+  const far=many.map(row=>({...row,source:"welfare-local",review_group:undefined,fields:{name:row.fields.name,region:"서울특별시"}}));
+  assert.equal(listResults(far,{purpose:"housing",region:"대전광역시"},far.map(row=>({record_id:row.id,cosine:0.5}))).hidden.length,30);
+  assert.deepEqual(cardTags(rows[0],"local",{region:"대전광역시"}),["대전 전체"]);
+  assert.deepEqual(cardTags(withCentral.at(-1),"national",{region:"대전광역시"}),["전국"]);
+  assert.deepEqual(cardTags(rows[1],"hidden",{region:"대전광역시"}),["다른 지역 안내 · 서울특별시"]);
+  assert.deepEqual(cardTags(rows[1],"other",{}),["서울"]);
  }
  {
   // Stated limits: one window only.
@@ -140,14 +152,18 @@ async function main() {
   assert.equal(match.ageNote(youth,30),null);
   const home={id:"home",source:"welfare-local",fields:{name:"주거 임대 어르신",region:"대전광역시",target:"65세 이상",life_stage:"노년",category:"주거"}};
   const away={id:"away",source:"welfare-local",fields:{name:"주거",region:"서울특별시",target:"65세 이상",life_stage:"노년"}};
-  const rows=[elder,youth,home,away],hits=rows.map((row,i)=>({record_id:row.id,cosine:0.9-i*0.1}));
-  const young=fittedResults(rows,{role:"self",purpose:"housing",region:"대전광역시",age:30},hits,4);
-  assert.deepEqual(young.matches.map(x=>x.row.id),["youth"]);
-  assert.deepEqual(young.hidden,{region:1,age:2});assert.equal(young.all.length,4);
-  assert.equal(match.hiddenLabel(young.hidden),"다른 지역 1건, 나이 조건 2건");
+  const central={...gov("central elder","만 65세 이상 어르신",65,120),review_group:"national_candidate"};
+  const rows=[elder,youth,home,away,central],hits=rows.map((row,i)=>({record_id:row.id,cosine:0.9-i*0.1}));
+  // The nationwide list takes every condition except the region.
+  const young=listResults(rows,{role:"self",purpose:"housing",region:"대전광역시",age:30},hits);
+  assert.deepEqual(ids(young.hidden).sort(),["away","central elder","elder","home"]);
+  assert.deepEqual([ids(young.other),young.national.length,young.local.length],[["youth"],0,0]);
+  assert.deepEqual(ids(listResults(rows,{role:"self",purpose:"housing",region:"대전광역시",age:70},hits).national),["central elder"]);
+  assert.deepEqual(cardTags(central,"hidden",{role:"self",purpose:"housing",age:30}),["나이 조건이 다른 안내 · 만 65세 이상"]);
+  assert.equal(match.hiddenLabel({region:1,age:2}),"다른 지역 1건, 나이 조건 2건");
   // Age is ignored where it is not the beneficiary's own: households and birth searches.
   for(const input of [{role:"household",purpose:"housing",age:30},{role:"self",purpose:"birth",age:30}])
-   assert.deepEqual(fittedResults(rows,input,hits,4).hidden,{region:0,age:0});
+   assert.equal(listResults(rows,input,hits).hidden.length,0);
  }
  {
   // Districts narrow one province; anything uncertain stays visible.
@@ -187,9 +203,31 @@ async function main() {
   assert.ok(!questions({}).some(q=>q.key==="district"));
   assert.ok(!semanticParams({purpose:"housing",region:"대전광역시",district:"서구"}).toString().includes("district"));
   const hits=rows.map((row,i)=>({record_id:row.id,cosine:0.9-i*0.01}));
-  const result=fittedResults(rows,{purpose:"housing",region:"대전광역시",district:"유성구"},hits,rows.length);
-  assert.deepEqual(result.hidden,{region:3,age:0});
-  assert.ok(result.matches.every(x=>!["theirs","govtheirs","corp"].includes(x.row.id)));
+  const result=listResults(rows,{purpose:"housing",region:"대전광역시",district:"유성구"},hits);
+  assert.deepEqual(ids(result.hidden).sort(),["corp","govtheirs","theirs"]);
+  assert.equal(result.local[0].row.id,"mine");
+  assert.deepEqual(cardTags(rows[0],"local",{region:"대전광역시",district:"유성구"}),["유성구"]);
+  assert.deepEqual(cardTags(rows[3],"local",{region:"대전광역시",district:"유성구"}),["대전 전체"]);
+ }
+ {
+  // Editing one condition at a time keeps other people's facts from carrying over.
+  const full={role:"self",purpose:"housing",region:"대전광역시",district:"서구",age:29,housingNeed:"rent",tenure:"monthly"};
+  assert.deepEqual(updateAnswers(full,"role","parent"),{role:"parent",purpose:"housing",housingNeed:"rent"});
+  assert.deepEqual(updateAnswers({purpose:"housing",age:29},"role","child"),{role:"child",purpose:"housing",age:29});
+  assert.equal(updateAnswers(full,"role","").age,29);
+  assert.deepEqual(updateAnswers(full,"region","서울특별시"),{role:"self",purpose:"housing",region:"서울특별시",age:29,housingNeed:"rent",tenure:"monthly"});
+  assert.deepEqual(updateAnswers(full,"purpose","work"),{role:"self",purpose:"work",region:"대전광역시",district:"서구",age:29});
+  assert.ok(!Object.hasOwn(updateAnswers(full,"purpose","birth"),"age"));
+  assert.ok(!Object.hasOwn(updateAnswers(full,"age",""),"age"));
+  assert.equal(updateAnswers(full,"age","41").age,41);
+  assert.ok(!Object.hasOwn(updateAnswers(full,"age","999"),"age"));
+  assert.deepEqual(updateAnswers({purpose:"birth",stage:"born",months:6},"stage","expecting"),{purpose:"birth",stage:"expecting"});
+  const chips=conditions(full);
+  assert.ok(chips.every(c=>c.label && c.key!=="purpose"));
+  assert.deepEqual(chips.filter(c=>c.value!==undefined).map(c=>[c.label,c.text]),[["대상","나"],["지역","대전광역시"],["시·군·구","서구"],["나이","만 29세"],["필요한 도움","월세·주거비"],["거주 형태","월세"]]);
+  assert.ok(conditions({purpose:"housing"}).filter(c=>!c.core).every(c=>c.key==="tenure"));
+  for(const purpose of ["birth","elder","housing","living","work","medical","education"])
+   assert.ok(conditions({role:"self",purpose,region:"대전광역시",stage:"born",care:"single"}).every(c=>c.label),purpose);
  }
  const family={version:1,families:[{id:"child-1",answers:{role:"child",purpose:"birth",months:6}},{id:"parent-1",answers:{role:"parent",purpose:"elder",age:72}},
   {id:"self-1",answers:{role:"self",purpose:"housing",housingNeed:"rent",tenure:"monthly"}}]};

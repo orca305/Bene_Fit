@@ -1,5 +1,5 @@
 "use strict";
-const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rankCandidate,REGIONS,normalizeRegion,regionStatus,regionNote,namedForTopics,ageNote,excludedBy,splitByFit,hiddenLabel,DISTRICTS};
+const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rankCandidate,REGIONS,normalizeRegion,regionStatus,regionNote,namedForTopics,ageNote,excludedBy,splitByFit,hiddenLabel,DISTRICTS,recordRegion,recordDistrict};
 const FAMILY_KEY="bene_fit_families_v1";
 const ROLES={self:"나",child:"자녀",parent:"부모님",household:"우리 가구"};
 const PURPOSES={birth:"출산·육아",elder:"부모님 생활·돌봄",housing:"주거 지원",living:"생활비",work:"취업·창업",medical:"건강·의료",education:"교육·장학"};
@@ -147,184 +147,267 @@ function semanticCandidates(rows,input,hits) {
    reasons:["설명 문장 의미 검색",...match.reasons],assessment:"확인 필요"}];
  }).sort((a,b)=>b.score-a.score||a.row.id.localeCompare(b.row.id));
 }
-// Region and age exclusion run in the browser. Relevance order decides which candidates fill the list.
-function fittedResults(rows,input,hits,size=20) {
- const answers=cleanAnswers(input),region=answers.region,records=new Map(rows.map(row=>[row.id,row]));
- const excluded=hit=>{const row=records.get(hit.record_id);return !!row && !!BFMatch.excludedBy(row,answers);};
- const top=semanticCandidates(rows,input,hits.slice(0,size));
- const matches=semanticCandidates(rows,input,hits.filter(hit=>!excluded(hit)).slice(0,size));
- // Too few left: add the selected region's own programs in the same field, after the search results.
- if(region && answers.purpose && matches.length<size) {
-  const listed=new Set(matches.map(item=>item.row.id));
-  const topics=targetProfile(input).interests;
+const LIST_STEP=6,LIST_LIMIT=20;
+const SHORT_REGIONS={"서울특별시":"서울","부산광역시":"부산","대구광역시":"대구","인천광역시":"인천","전남광주통합특별시":"전남광주","대전광역시":"대전","울산광역시":"울산","세종특별자치시":"세종","경기도":"경기","강원특별자치도":"강원","충청북도":"충북","충청남도":"충남","전북특별자치도":"전북","경상북도":"경북","경상남도":"경남","제주특별자치도":"제주"};
+// Facts about one person never carry over to another person.
+const PERSON_FIELDS=["age","region","district","tenure","workState","educationStage","cohabitation","care","recognized","stage","months","order","children"];
+const NUMBER_FIELDS=["age","months","order","children"];
+// One condition changed on the screen. An empty value means "not entered".
+function updateAnswers(answers,key,value) {
+ const before=cleanAnswers(answers),next={...before},empty=value===""||value===undefined||value===null;
+ if(empty)delete next[key];else next[key]=NUMBER_FIELDS.includes(key)?Number(value):value;
+ if(key==="role" && before.role && !empty && before.role!==value)for(const field of PERSON_FIELDS)delete next[field];
+ if(key==="region" && before.region!==next.region)delete next.district;
+ if(key==="purpose" && before.purpose!==next.purpose)for(const field of Object.keys(next))if(!["role","purpose","region","district","age"].includes(field))delete next[field];
+ return cleanAnswers(next);
+}
+// Split candidates into this region's programs, central ones, ones whose region needs checking and hidden ones.
+// Everything runs in the browser; the person's answers apply to every list, the region only to the first.
+function listResults(rows,input,hits,query="") {
+ const answers=cleanAnswers(input),region=answers.region;
+ const found=hits?semanticCandidates(rows,input,hits):guidedCandidates(rows,input,query);
+ const lists={local:[],national:[],other:[],hidden:[]};
+ for(const item of found) {
+  if(BFMatch.excludedBy(item.row,answers))lists.hidden.push(item);
+  else if(region && BFMatch.regionStatus(item.row,region,answers.district)==="same")lists.local.push(item);
+  else if(item.row.review_group==="national_candidate")lists.national.push(item);
+  else lists.other.push(item);
+ }
+ // Too few local ones: add this region's own programs in the same field, after the search results.
+ if(hits && region && answers.purpose && lists.local.length<LIST_LIMIT) {
+  const listed=new Set(lists.local.map(item=>item.row.id)),topics=targetProfile(input).interests;
   for(const item of guidedCandidates(rows,input)) {
-   if(matches.length>=size)break;
+   if(lists.local.length>=LIST_LIMIT)break;
    if(listed.has(item.row.id) || BFMatch.regionStatus(item.row,region,answers.district)!=="same" ||
       !BFMatch.namedForTopics(item.row,topics) || BFMatch.excludedBy(item.row,answers))continue;
-   matches.push({...item,reasons:["내 지역의 같은 분야 안내",...item.reasons]});
+   lists.local.push(item);
   }
  }
- return {matches,hidden:BFMatch.splitByFit(top,answers).counts,all:top};
+ // The selected district's own programs come first; relevance order is kept otherwise.
+ if(answers.district)lists.local.sort((a,b)=>(BFMatch.recordDistrict(b.row)===answers.district)-(BFMatch.recordDistrict(a.row)===answers.district));
+ // Hidden ones keep their real number so the button does not understate them.
+ for(const name of ["local","national","other"])lists[name]=lists[name].slice(0,LIST_LIMIT);
+ return lists;
+}
+// The label on a card: where it applies, or why it needs a second look.
+function cardTags(row,list,input) {
+ const answers=cleanAnswers(input);
+ if(list==="local") {
+  const written=String((row.fields||{}).district||"");
+  const district=BFMatch.recordDistrict(row)||(written && !/교육청$|^-$/.test(written)?written:"");
+  return [district||SHORT_REGIONS[answers.region]+" 전체"];
+ }
+ if(list==="national")return ["전국"];
+ const age=BFMatch.ageNote(row,answers.age);
+ if(list==="hidden")return [BFMatch.excludedBy(row,answers)==="region"?BFMatch.regionNote(row,answers.region,answers.district):age].filter(Boolean);
+ const known=BFMatch.recordRegion(row);
+ return [BFMatch.regionNote(row,answers.region,answers.district)||(!answers.region && known?SHORT_REGIONS[known]:"지역 조건 확인 필요")];
+}
+const TILE_LABELS={housing:"주거",living:"생활비",birth:"출산·육아",work:"취업·창업",medical:"건강·의료",education:"교육·장학",elder:"부모님 돌봄"};
+const CHIP_LABELS={role:"대상",region:"지역",district:"시·군·구",age:"나이",housingNeed:"필요한 도움",tenure:"거주 형태",livingNeed:"필요한 도움",workNeed:"필요한 도움",workState:"활동 상황",medicalNeed:"필요한 도움",educationStage:"교육 단계",educationNeed:"필요한 도움",need:"필요한 도움",cohabitation:"함께 사는 형태",stage:"출산 전·후",months:"생후 개월 수",order:"몇째 자녀",children:"자녀 수",care:"양육 상황",recognized:"한부모 인정"};
+// Shown as empty chips when missing; the rest appear under "add a condition".
+const CORE_FIELDS=["role","region","district","age","housingNeed","livingNeed","workNeed","medicalNeed","educationNeed","need","stage"];
+function conditions(input) {
+ const answers=cleanAnswers(input);
+ return questions(answers).filter(q=>q.key!=="purpose").map(q=>{
+  const value=answers[q.key],option=q.options?.find(([key])=>key===value);
+  const text=value===undefined?"":option?option[1]:q.key==="age"?"만 "+value+"세":q.key==="months"?"생후 "+value+"개월":q.key==="order"?value+"번째":value+"명";
+  return {...q,label:CHIP_LABELS[q.key],value,text,core:CORE_FIELDS.includes(q.key)};
+ });
 }
 function initializeGuided() {
  const root=document.getElementById("guided-search");if(!root) return;
  const el=id=>document.getElementById(id),make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined) node.textContent=text;if(cls) node.className=cls;return node;};
- let answers={},index=0,records=null,families=[],familyId=null,loadVersion=0,renderVersion=0;
- const query=root.dataset.query||"";
- const message=text=>{el("guided-message").textContent=text;};
- const hideResults=()=>{document.getElementById("fit-toggle")?.remove();++renderVersion;el("guided-output").classList.add("hidden");el("guided-results").replaceChildren();el("save-family-panel").classList.add("hidden");};
- function showQuestion(focus=true) {
-  const list=questions(answers);index=Math.min(index,list.length-1);const q=list[index];
-  el("question-panel").classList.remove("hidden");el("question-progress").textContent=(index+1)+" / "+list.length+" · 모든 개인정보 질문은 선택";
-  el("question-title").textContent=q.title;el("question-why").textContent=q.why;
-  const input=make(q.options?"select":"input");input.id="guided-answer";input.setAttribute("aria-label",q.title);
-  if(q.options) {
-   const blank=make("option","선택하지 않음 · 모름");blank.value="";input.append(blank);
-   for(const [value,label] of q.options) {const option=make("option",label);option.value=value;input.append(option);}
-  } else {input.type="number";input.min=String(q.min||0);input.max=String(q.max);input.step="1";input.inputMode="numeric";input.placeholder="선택 입력";}
-  input.value=answers[q.key]===undefined?"":String(answers[q.key]);el("question-input").replaceChildren(input);
-  el("previous-question").disabled=index===0;message("");if(focus) el("question-title").focus();
+ const button=(text,cls,action)=>{const node=make("button",text,cls);node.type="button";node.addEventListener("click",action);return node;};
+ let answers={},query=root.dataset.query||"",records=null,families=[],familyId=null,loadVersion=0,renderVersion=0;
+ let editing=null,adding=false,lists=null,shown={},showHidden=false,note="";
+ const cache=new Map();
+
+ function apply(key,value) {
+  const role=answers.role;
+  answers=updateAnswers(answers,key,value);
+  if(key==="role" && role && answers.role!==role)familyId=null;
+  editing=null;adding=false;drawConditions();search();
  }
- function capture(skip=false) {
-  const q=questions(answers)[index],old=answers[q.key],value=skip?"":el("guided-answer").value;
-  if(!skip && !el("question-form").reportValidity()) return false;
-  if(value==="") delete answers[q.key];else answers[q.key]=q.options?value:Number(value);
-  if(q.key==="role" && old!==answers.role) {const role=answers.role;answers=role?{role}:{};familyId=null;}
-  if(q.key==="purpose" && old!==answers.purpose) {
-   const {role,purpose,region,district}=answers;answers=cleanAnswers({role,purpose,region,district});
+ function closeEditor() {editing=null;adding=false;drawConditions();}
+ function drawConditions() {
+  const list=conditions(answers);
+  el("headline").textContent=query?"‘"+query+"’ 검색 결과":
+   (()=>{const need=list.find(c=>c.label==="필요한 도움" && c.text && c.value!=="other");return need?need.text+" 지원을 찾아요":answers.purpose?TILE_LABELS[answers.purpose]+" 지원을 찾아요":"어떤 지원을 찾아볼까요?";})();
+  el("purpose-tiles").replaceChildren(...Object.entries(TILE_LABELS).map(([value,label])=>{
+   const tile=button(label,"tile",()=>apply("purpose",answers.purpose===value?"":value));
+   tile.setAttribute("aria-pressed",String(answers.purpose===value));return tile;
+  }));
+  const chips=[];
+  for(const item of list.filter(c=>c.value!==undefined)) {
+   const chip=make("span",undefined,"chip");
+   const edit=button(undefined,"chip-edit",()=>openEditor(item.key));edit.append(make("span",item.label+" "),make("strong",item.text));
+   const clear=button("×","chip-clear",()=>apply(item.key,""));clear.setAttribute("aria-label",item.label+" 조건 지우기");
+   chip.append(edit,clear);chips.push(chip);
   }
-  // District names repeat across provinces.
-  if(q.key==="region" && old!==answers.region) delete answers.district;
-  if(q.key==="stage" && answers.stage!=="born") delete answers.months;
-  if(q.key==="care" && answers.care!=="single") delete answers.recognized;
-  answers=cleanAnswers(answers);return true;
+  for(const item of list.filter(c=>c.value===undefined && c.core))chips.push(button("+ "+item.label,"chip-empty",()=>openEditor(item.key)));
+  const extras=list.filter(c=>c.value===undefined && !c.core);
+  if(extras.length)chips.push(button("조건 더 추가","chip-add",()=>{adding=!adding;editing=null;drawConditions();}));
+  el("condition-chips").replaceChildren(...chips);
+  drawEditor(list,extras);
  }
- async function showCandidates() {
-  if(!answers.purpose && !query) {message("지원 분야만 선택해도 시작할 수 있어요. 개인정보는 필요하지 않습니다.");index=1;showQuestion();message("지원 분야를 선택하거나 검색어로 시작해 주세요.");return;}
-  const version=++renderVersion;
-  el("question-panel").classList.add("hidden");el("guided-output").classList.remove("hidden");
-  const intentField=SEARCH_INTENT_FIELDS[answers.purpose];
-  const intentLabel=intentField && DETAIL_OPTIONS[intentField].find(([value])=>value===answers[intentField])?.[1];
-  el("guided-summary").textContent=[ROLES[answers.role]||"대상 미선택",PURPOSES[answers.purpose],intentLabel,answers.region,answers.district,query&&"검색어: "+query].filter(Boolean).join(" · ");
-  el("guided-results").replaceChildren();el("guided-more").classList.add("hidden");el("guided-results-status").textContent="관련 안내를 찾고 있어요.";
-  el("fit-toggle")?.remove();
+ function openEditor(key) {editing=key;adding=false;drawConditions();el("editor-title")?.focus();}
+ function drawEditor(list,extras) {
+  const panel=el("condition-editor"),item=list.find(c=>c.key===editing);
+  panel.replaceChildren();panel.classList.toggle("hidden",!item && !(adding && extras.length));
+  if(!item && !(adding && extras.length))return;
+  const head=make("div",undefined,"editor-head"),title=make("h2",item?item.title:"어떤 조건을 더 넣을까요?");
+  title.id="editor-title";title.tabIndex=-1;head.append(title,button("닫기","text-button",closeEditor));panel.append(head);
+  const options=make("div",undefined,"editor-options");
+  if(!item) {
+   panel.append(make("p","고른 지원 분야에 필요한 항목만 보여요.","meta"));
+   for(const extra of extras)options.append(button(extra.label,"option",()=>openEditor(extra.key)));
+   panel.append(options);return;
+  }
+  panel.append(make("p",item.why,"meta"));
+  if(item.options) {
+   for(const [value,label] of item.options) {
+    const option=button(label,"option",()=>apply(item.key,value));option.setAttribute("aria-pressed",String(item.value===value));options.append(option);
+   }
+   panel.append(options);
+  } else {
+   const form=make("form",undefined,"editor-number"),input=make("input");
+   input.type="number";input.min=String(item.min||0);input.max=String(item.max);input.step="1";input.inputMode="numeric";input.required=true;
+   input.setAttribute("aria-label",item.title);if(item.value!==undefined)input.value=String(item.value);
+   const submit=make("button","적용");submit.type="submit";form.append(input,submit);
+   form.addEventListener("submit",event=>{event.preventDefault();apply(item.key,input.value);});panel.append(form);
+  }
+  panel.append(button("입력 안 함","skip-button",()=>apply(item.key,"")));
+ }
+ async function search() {
+  const version=++renderVersion,status=el("guided-results-status");
+  lists=null;showHidden=false;shown={local:LIST_STEP,national:LIST_STEP,other:LIST_STEP,hidden:LIST_STEP};
+  el("result-lists").replaceChildren();
+  if(!answers.purpose && !query) {status.textContent="지원 분야를 고르거나 검색해 보세요. 조건은 입력하지 않아도 돼요.";return;}
+  status.textContent="관련 안내를 찾고 있어요.";
   try {
    if(!records) {const response=await fetch("/api/catalog",{credentials:"omit",cache:"no-store"});if(!response.ok) throw new Error("catalog");records=(await response.json()).records;}
    if(version!==renderVersion) return;
-   let matches,searchNote,everything,hidden;
+   let hits=null;note="";
    try {
     // Only public search terms and a broad purpose leave the browser; family answers stay here.
-    const params=semanticParams(answers,query);
-    const response=await fetch("/api/semantic?"+params,{credentials:"omit",cache:"no-store"});
-    if(!response.ok)throw new Error("semantic");
-    const semantic=await response.json();
-    if(version!==renderVersion)return;
-    const filtered=fittedResults(records,answers,semantic.results);
-    matches=filtered.matches;everything=filtered.all;hidden=filtered.hidden;
-    const c=semantic.coverage;
-    searchNote=(c.model||"로컬 모델")+" 의미 검색 · "+(c.complete?"수집된 설명 조각 전체":c.indexed_chunks.toLocaleString()+" / "+c.eligible_chunks.toLocaleString()+"개 조각 준비 중 · 일부 데이터만 검색")+" · ";
-   } catch {
-    if(version!==renderVersion)return;
-    everything=guidedCandidates(records,answers,query);searchNote="의미 검색을 사용할 수 없어 기존 키워드 방식으로 표시합니다. · ";
-    const split=BFMatch.splitByFit(everything,cleanAnswers(answers));matches=split.shown;hidden=split.counts;
-   }
-   let shown=0;
-   const unanswered=questions(answers).filter(q=>!["role","purpose"].includes(q.key) && answers[q.key]===undefined).length;
-   const filteredMatches=matches,hiddenCount=hidden.region+hidden.age;
-   function describe() {
-    const excluded=matches===filteredMatches && hiddenCount?" · 숨김: "+BFMatch.hiddenLabel(hidden):"";
-    el("guided-results-status").textContent=searchNote+(matches.length?matches.length+"건의 관련 후보"+excluded+" · 미응답 "+unanswered+"개 항목은 확인 필요입니다.":"현재 검색 범위에서 관련 후보를 찾지 못했습니다"+excluded+". 자격 미충족 판정은 아닙니다.");
-   }
-   describe();
-   function more() {
-    if(version!==renderVersion) return;
-    for(const item of matches.slice(shown,shown+12)) {
-     const {row,reasons}=item,f=row.fields,card=make("article",undefined,"benefit-card");
-     const head=make("h2"),link=make("a",f.name||"제도 안내");link.href="/benefit?"+new URLSearchParams({id:row.id});head.append(link);
-     card.append(make("span","자격 조건 확인 필요","badge"),head,make("div",f.agency||"기관 미확인","meta"),make("p",f.summary||f.benefit||"설명 미확인"));
-     if(item.evidence) {
-      const pieces=item.evidence.evidences||[item.evidence];
-      const proof=make("details"),label=make("summary","검색 근거 · 대상·기준·내용 보기 ("+pieces.length+"개)");
-      proof.append(label);
-      const labels={target:"지원 대상",criteria:"선정 기준",benefit:"지원 내용",summary:"제도 소개"};
-      for(const piece of pieces) {
-       const title=make("h3",labels[piece.field]||"원문 항목: "+piece.field);
-       proof.append(title,make("p",piece.text));
-      }
-      proof.append(make("small","각 항목은 수집된 원문 근거입니다. 의미 유사도는 자격 확률이 아닙니다."));card.append(proof);
-      const summaryButton=make("button","근거 요약 보기 · 로컬 AI","secondary");summaryButton.type="button";
-      const summaryOutput=make("div");summaryOutput.setAttribute("role","status");
-      summaryButton.addEventListener("click",async()=>{
-       summaryButton.disabled=true;summaryOutput.replaceChildren(make("p","원문에서 관련 문구를 고르고 있어요."));
-       try {
-        const payload={...Object.fromEntries(semanticParams(answers,query)),id:row.id,
-         chunk_ids:pieces.map(x=>x.chunk_id)};
-        const response=await fetch("/api/evidence-summary",{method:"POST",headers:{"Content-Type":"application/json"},
-         credentials:"omit",body:JSON.stringify(payload)});
-        const value=await response.json();
-        if(!response.ok)throw new Error("summary");
-        summaryOutput.replaceChildren(make("p",value.notice));
-        if(!value.quotes.length)summaryOutput.append(make("p","질문에 답할 근거가 부족합니다. 지원 종류나 질문을 구체화하고 원문을 확인해 주세요."));
-        for(const quote of value.quotes) {
-         summaryOutput.append(make("h3",labels[quote.field]||"원문 근거"),make("blockquote",quote.quote));
-        }
-       } catch {summaryOutput.replaceChildren(make("p","요약을 사용할 수 없습니다. 위의 원문 근거를 확인해 주세요."));}
-       finally {summaryButton.disabled=false;}
-      });
-      card.append(summaryButton,summaryOutput);
-     }
-     const tags=make("div",undefined,"reasons"),notes=[BFMatch.regionNote(row,answers.region,answers.district),BFMatch.ageNote(row,answers.age)];for(const reason of [...notes,...reasons].filter(Boolean).slice(0,3)) tags.append(make("span",reason,"reason"));card.append(tags);
-     const additional=make("button","선택 · 관련 질문 더 보기","secondary");additional.type="button";additional.addEventListener("click",()=>{index=Math.max(2,questions(answers).findIndex(q=>!["role","purpose"].includes(q.key)&&answers[q.key]===undefined));hideResults();showQuestion();});card.append(additional);
-     el("guided-results").append(card);
+    const key=String(semanticParams(answers,query));
+    let semantic=cache.get(key);
+    if(!semantic) {
+     const response=await fetch("/api/semantic?"+key,{credentials:"omit",cache:"no-store"});
+     if(!response.ok)throw new Error("semantic");
+     semantic=await response.json();cache.set(key,semantic);
     }
-    shown=Math.min(shown+12,matches.length);el("guided-more").classList.toggle("hidden",shown>=matches.length);
-   }
-   el("guided-more").onclick=more;more();
-   if(hiddenCount) {
-    const toggle=make("button","","secondary");toggle.type="button";toggle.id="fit-toggle";
-    const label=()=>{toggle.textContent=matches===filteredMatches?"숨긴 안내 "+hiddenCount+"건도 보기":"내 조건 기준으로 보기";};
-    toggle.addEventListener("click",()=>{if(version!==renderVersion)return;matches=matches===filteredMatches?everything:filteredMatches;shown=0;el("guided-results").replaceChildren();label();describe();more();});
-    label();el("guided-results-status").after(toggle);
-   }
-  } catch {if(version===renderVersion) el("guided-results-status").textContent="목록을 불러오지 못했습니다. 가족 답변은 브라우저에 유지됩니다. 다시 시도해 주세요.";}
+    hits=semantic.results;
+    if(!semantic.coverage.complete)note="새로 바뀐 일부 제도는 아직 검색에 반영되지 않았어요.";
+   } catch {note="지금은 단어가 일치하는 방식으로 찾았어요.";}
+   if(version!==renderVersion)return;
+   lists=listResults(records,answers,hits,query);drawResults();
+  } catch {if(version===renderVersion) status.textContent="목록을 불러오지 못했습니다. 입력한 조건은 남아 있어요. 다시 시도해 주세요.";}
  }
- el("question-form").addEventListener("submit",event=>{event.preventDefault();if(!capture())return;if(index+1<questions(answers).length){index++;showQuestion();}else showCandidates();});
- el("skip-question").addEventListener("click",()=>{capture(true);if(index+1<questions(answers).length){index++;showQuestion();}else showCandidates();});
- el("preview-candidates").addEventListener("click",()=>{if(capture())showCandidates();});
- el("previous-question").addEventListener("click",()=>{if(capture()){index=Math.max(0,index-1);showQuestion();}});
- el("edit-answers").addEventListener("click",()=>{hideResults();index=0;showQuestion();});
- el("continue-questions").addEventListener("click",()=>{hideResults();index=Math.max(2,questions(answers).findIndex(q=>!["role","purpose"].includes(q.key)&&answers[q.key]===undefined));showQuestion();});
- el("new-exploration").addEventListener("click",()=>{loadVersion++;answers={};families=[];familyId=null;index=0;hideResults();el("family-unlock-form").reset();el("family-save-form").reset();el("family-picker").classList.add("hidden");el("family-options").replaceChildren();el("family-unlock").classList.add("hidden");showQuestion();});
+ function card(item,list) {
+  const {row,evidence}=item,f=row.fields,node=make("article",undefined,"benefit-card");
+  const tags=make("div",undefined,"card-tags");
+  for(const tag of cardTags(row,list,answers))tags.append(make("span",tag,"card-tag "+list+(list==="local" && !tag.endsWith(" 전체")?" district":"")));
+  const head=make("h3"),link=make("a",f.name||"제도 안내");link.href="/benefit?"+new URLSearchParams({id:row.id});head.append(link);
+  node.append(tags,head,make("p",f.summary||f.benefit||"설명 미확인","card-summary"),make("div",f.agency||"기관 미확인","meta"));
+  if(evidence)node.append(proof(row,evidence));
+  return node;
+ }
+ function proof(row,evidence) {
+  const pieces=evidence.evidences||[evidence],box=make("details",undefined,"card-proof");
+  box.append(make("summary","검색 근거"));
+  const labels={target:"지원 대상",criteria:"선정 기준",benefit:"지원 내용",summary:"제도 소개"};
+  for(const piece of pieces)box.append(make("h4",labels[piece.field]||"원문 항목: "+piece.field),make("p",piece.text));
+  const output=make("div");output.setAttribute("role","status");
+  const summarize=button("근거 요약 보기 · 로컬 AI","secondary",async()=>{
+   summarize.disabled=true;output.replaceChildren(make("p","원문에서 관련 문구를 고르고 있어요."));
+   try {
+    const payload={...Object.fromEntries(semanticParams(answers,query)),id:row.id,chunk_ids:pieces.map(x=>x.chunk_id)};
+    const response=await fetch("/api/evidence-summary",{method:"POST",headers:{"Content-Type":"application/json"},credentials:"omit",body:JSON.stringify(payload)});
+    const value=await response.json();
+    if(!response.ok)throw new Error("summary");
+    output.replaceChildren(make("p",value.notice));
+    if(!value.quotes.length)output.append(make("p","질문에 답할 근거가 부족합니다. 지원 종류나 질문을 구체화하고 원문을 확인해 주세요."));
+    for(const quote of value.quotes)output.append(make("h4",labels[quote.field]||"원문 근거"),make("blockquote",quote.quote));
+   } catch {output.replaceChildren(make("p","요약을 사용할 수 없습니다. 위의 원문 근거를 확인해 주세요."));}
+   finally {summarize.disabled=false;}
+  });
+  box.append(summarize,output);return box;
+ }
+ function section(name,title,moreText) {
+  const items=lists[name],node=make("section",undefined,"result-section");node.id="list-"+name;
+  node.append(make("h2",title));
+  const grid=make("div",undefined,"grid");for(const item of items.slice(0,shown[name]))grid.append(card(item,name));
+  node.append(grid);
+  if(!items.length)node.append(make("p","지금 조건에서 찾은 안내가 없어요. 자격 미충족 판정은 아니에요.","meta"));
+  const left=items.length-Math.min(shown[name],items.length);
+  if(left)node.append(button(moreText+" · 남은 "+left+"건","more-button",()=>{shown[name]+=LIST_STEP;drawResults();}));
+  return node;
+ }
+ function drawResults() {
+  const parts=[],region=answers.region;
+  el("guided-results-status").textContent=note;
+  if(region)parts.push(section("local",SHORT_REGIONS[region]+(answers.district?" "+answers.district:"")+"에서 받는 안내","우리 지역 안내 더 보기"));
+  else {
+   const hint=make("div",undefined,"region-hint");
+   hint.append(make("p","지역을 입력하면 내가 사는 곳의 안내를 먼저 보여 드려요. 입력하지 않아도 전국 안내는 보여요."),button("지역 입력","",()=>{openEditor("region");el("condition-editor").scrollIntoView({block:"nearest"});}));
+   parts.push(hint);
+  }
+  parts.push(section("national","전국 안내","전국 안내 더 보기"));
+  if(lists.other.length)parts.push(section("other",region?"지역 확인이 필요한 안내":"지역별 안내","안내 더 보기"));
+  if(lists.hidden.length) {
+   const toggle=button(showHidden?"숨긴 안내 닫기":"숨긴 안내 "+lists.hidden.length+"건 보기","hidden-button",()=>{showHidden=!showHidden;drawResults();el("hidden-toggle").focus();});
+   toggle.id="hidden-toggle";toggle.setAttribute("aria-expanded",String(showHidden));parts.push(toggle);
+   if(showHidden)parts.push(section("hidden","숨긴 안내","숨긴 안내 더 보기"));
+  }
+  parts.push(make("p","관련 있는 안내를 모은 것이며 자격 충족을 뜻하지 않아요. 신청 전에 공식 안내를 확인하세요.","meta"));
+  el("result-lists").replaceChildren(...parts);
+ }
+ function reset() {
+  loadVersion++;answers={};query="";families=[];familyId=null;editing=null;adding=false;
+  el("search-input").value="";el("family-unlock-form").reset();el("family-save-form").reset();
+  for(const id of ["family-picker","family-unlock","save-family-panel"])el(id).classList.add("hidden");
+  el("family-options").replaceChildren();el("guided-message").textContent="";drawConditions();search();
+ }
+ const message=text=>{el("guided-message").textContent=text;};
+ const openFamily=()=>{el("family-section").open=true;el("family-section").scrollIntoView({block:"start"});};
+ el("search-form").addEventListener("submit",event=>{event.preventDefault();query=el("search-input").value.trim().slice(0,200);drawConditions();search();});
+ el("reset-conditions").addEventListener("click",reset);
+ document.addEventListener("keydown",event=>{if(event.key==="Escape" && (editing||adding))closeEditor();});
+ document.querySelector('[data-nav="family"]')?.addEventListener("click",event=>{event.preventDefault();openFamily();});
  function stored() {return sessionStorage.getItem(FAMILY_KEY)||localStorage.getItem(FAMILY_KEY);}
- el("load-family").addEventListener("click",()=>{try {if(!stored()) {message("저장한 가족 정보가 없습니다. 저장 없이 바로 탐색해도 됩니다.");return;}el("family-unlock").classList.remove("hidden");}catch {message("브라우저 저장소를 사용할 수 없습니다. 저장 없이 탐색해 주세요.");}});
+ el("load-family").addEventListener("click",()=>{try {if(!stored()) {message("저장한 가족 정보가 없습니다. 저장 없이 바로 찾아도 됩니다.");return;}el("family-unlock").classList.remove("hidden");}catch {message("브라우저 저장소를 사용할 수 없습니다. 저장 없이 이용해 주세요.");}});
  el("close-family-unlock").addEventListener("click",()=>{loadVersion++;el("family-unlock-form").reset();el("family-unlock").classList.add("hidden");});
  el("family-unlock-form").addEventListener("submit",async event=>{
-  event.preventDefault();const version=++loadVersion,button=event.submitter;button.disabled=true;
+  event.preventDefault();const version=++loadVersion,submit=event.submitter;submit.disabled=true;
   try {
    const loaded=await BFVault.decrypt(JSON.parse(stored()),el("family-unlock-password").value);
    if(version!==loadVersion)return;
    families=cleanFamilies(loaded);el("family-unlock-form").reset();el("family-unlock").classList.add("hidden");el("family-picker").classList.remove("hidden");el("family-options").replaceChildren();
-   families.forEach((family,i)=>{const button=make("button",(ROLES[family.answers.role]||"대상 미선택")+" · "+(i+1)+"번째 저장","secondary");button.type="button";button.addEventListener("click",()=>{hideResults();answers={...family.answers};familyId=family.id;index=0;showQuestion();});el("family-options").append(button);});
-  } catch {el("family-unlock-status").textContent="암호가 다르거나 저장 정보가 손상되었습니다.";}finally {button.disabled=false;}
+   families.forEach((family,i)=>el("family-options").append(button((ROLES[family.answers.role]||"대상 미선택")+" · "+(i+1)+"번째 저장","secondary",()=>{answers={...family.answers};familyId=family.id;editing=null;adding=false;drawConditions();search();el("headline").scrollIntoView({block:"start"});})));
+  } catch {el("family-unlock-status").textContent="암호가 다르거나 저장 정보가 손상되었습니다.";}finally {submit.disabled=false;}
  });
  el("delete-families").addEventListener("click",()=>{try {loadVersion++;sessionStorage.removeItem(FAMILY_KEY);localStorage.removeItem(FAMILY_KEY);families=[];familyId=null;el("family-options").replaceChildren();el("family-picker").classList.add("hidden");el("family-unlock-form").reset();el("family-unlock").classList.add("hidden");message("저장한 가족 정보를 삭제했습니다.");}catch {el("family-unlock-status").textContent="삭제하지 못했습니다. 브라우저 사이트 데이터를 확인해 주세요.";}});
- el("show-save-family").addEventListener("click",()=>{el("save-family-panel").classList.remove("hidden");el("family-save-status").textContent="";});
+ el("show-save-family").addEventListener("click",()=>{if(!Object.keys(answers).length) {message("저장할 조건이 아직 없어요.");return;}el("save-family-panel").classList.remove("hidden");el("family-save-status").textContent="";});
  el("cancel-save-family").addEventListener("click",()=>{el("family-save-form").reset();el("save-family-panel").classList.add("hidden");});
  el("family-save-form").addEventListener("submit",async event=>{
-  event.preventDefault();const message=el("family-save-status"),password=el("family-password"),confirmation=el("family-password-confirm"),button=event.submitter;
-  if(password.value!==confirmation.value) {message.textContent="보관 암호가 일치하지 않습니다.";return;}
-  button.disabled=true;const saveVersion=renderVersion,saveLoadVersion=loadVersion;
+  event.preventDefault();const output=el("family-save-status"),password=el("family-password"),confirmation=el("family-password-confirm"),submit=event.submitter;
+  if(password.value!==confirmation.value) {output.textContent="보관 암호가 일치하지 않습니다.";return;}
+  submit.disabled=true;const saveVersion=renderVersion,saveLoadVersion=loadVersion;
   try {
-   if(stored() && !families.length) {message.textContent="기존 가족 정보를 먼저 불러와 주세요. 덮어쓰지 않고 가족별로 추가합니다.";return;}
+   if(stored() && !families.length) {output.textContent="기존 가족 정보를 먼저 불러와 주세요. 덮어쓰지 않고 가족별로 추가합니다.";return;}
    const id=familyId||crypto.randomUUID(),next=families.filter(x=>x.id!==id).concat([{id,answers:cleanAnswers(answers)}]);
    if(next.length>50)throw new Error("LIMIT");
    const envelope=await BFVault.encrypt({version:1,families:next},password.value),raw=JSON.stringify(envelope);
    if(saveVersion!==renderVersion || saveLoadVersion!==loadVersion)return;
    if(el("family-remember").checked){localStorage.setItem(FAMILY_KEY,raw);sessionStorage.removeItem(FAMILY_KEY);}else{sessionStorage.setItem(FAMILY_KEY,raw);localStorage.removeItem(FAMILY_KEY);}
-   families=next;familyId=id;el("family-save-form").reset();message.textContent="선택한 가족 정보를 암호화해 저장했습니다.";
-  }catch {message.textContent="암호화 저장하지 못했습니다. 저장하지 않아도 계속 탐색할 수 있습니다.";}finally {button.disabled=false;}
+   families=next;familyId=id;el("family-save-form").reset();output.textContent="선택한 가족 정보를 암호화해 저장했습니다.";
+  }catch {output.textContent="암호화 저장하지 못했습니다. 저장하지 않아도 계속 이용할 수 있습니다.";}finally {submit.disabled=false;}
  });
- el("question-controls").disabled=false;showQuestion(false);
+ el("search-input").value=query;
+ if(location.pathname==="/my")el("family-section").open=true;
+ el("guided-controls").disabled=false;drawConditions();search();
 }
-if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,fittedResults};
+if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions};
 if(typeof document!=="undefined") initializeGuided();

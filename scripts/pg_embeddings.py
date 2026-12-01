@@ -124,9 +124,13 @@ def save_progress(value):
     temp.replace(PROGRESS)
 
 
-def build(limit=0):
+# Refresh increments are built on the CPU so the graphics card stays with other local models. CPU float32
+# and the stored GPU float16 vectors agreed to cosine 0.99999 on 40 samples (2026-12-01).
+def build(limit=0, device='cpu'):
     if limit<0:
         raise ValueError('limit must be nonnegative')
+    if device not in ('cpu','cuda'):
+        raise ValueError('device must be cpu or cuda')
     with connect() as db:
         if not db.execute('SELECT pg_try_advisory_lock(661127,1)').fetchone()[0]:
             raise RuntimeError('Another PostgreSQL embedding build is running')
@@ -142,7 +146,7 @@ def build(limit=0):
             return before
         progress = {'pid':os.getpid(),'running':True,'phase':'encoding','started_at':time.time(),
                     'run_total':len(pending),'run_completed':0,'model_id':str(model_id),'config_hash':SIGNATURE,
-                    'initial_indexed_inputs':before['indexed_inputs']}
+                    'initial_indexed_inputs':before['indexed_inputs'],'device':device}
         try:
             for offset in range(0,len(pending),32):
                 batch = pending[offset:offset+32]
@@ -151,7 +155,7 @@ def build(limit=0):
                         raise ValueError('Embedding input hash mismatch')
                 progress['updated_at'] = time.time()
                 save_progress(progress)
-                values = encode([text for _,text in batch],CONFIG['document_prompt'],CONFIG['device'])
+                values = encode([text for _,text in batch],CONFIG['document_prompt'],device)
                 with db.transaction():
                     with db.cursor() as cursor:
                         cursor.executemany('''INSERT INTO bene_fit.emb_vector(emb_model_id,input_hash,dim_cnt,vec_val)
@@ -183,8 +187,8 @@ def activate():
         db.execute('UPDATE bene_fit.emb_model SET act_yn=true WHERE id=%s',(row[0],))
 
 
-def search(query, limit=5, allow_inactive=False):
-    if not isinstance(query,str) or not query.strip() or len(query)>500 or not 1<=limit<=100:
+def search(query, limit=5, allow_inactive=False, national=0):
+    if not isinstance(query,str) or not query.strip() or len(query)>500 or not 1<=limit<=100 or not 0<=national<=100:
         raise ValueError('Query needs 1-500 characters; limit must be 1-100')
     # Serialize exact scans with encoding on this local server to avoid disk contention.
     with MODEL_LOCK:
@@ -212,7 +216,13 @@ def search(query, limit=5, allow_inactive=False):
                 SELECT DISTINCT ON (c.benefit_ver_id) c.benefit_ver_id,c.id,e.distance
                 FROM eligible c JOIN distances e ON e.input_hash=c.emb_input_hash
                 ORDER BY c.benefit_ver_id,e.distance,c.id
-            ), selected AS MATERIALIZED (SELECT * FROM best ORDER BY distance,id LIMIT %s),
+            ), selected AS MATERIALIZED (
+                (SELECT * FROM best ORDER BY distance,id LIMIT %s)
+                UNION
+                -- Central-ministry programs get their own places so local ones cannot crowd them out.
+                (SELECT b.* FROM best b JOIN bene_fit.benefit_ver n ON n.id=b.benefit_ver_id
+                    WHERE n.meta_json->>'review_group'='national_candidate' ORDER BY b.distance,b.id LIMIT %s)
+            ),
             support AS MATERIALIZED (
                 SELECT DISTINCT ON (c.benefit_ver_id,c.fld_nm)
                     c.benefit_ver_id,c.id,c.fld_nm,e.distance
@@ -230,7 +240,7 @@ def search(query, limit=5, allow_inactive=False):
                     WHERE h.benefit_ver_id=s.benefit_ver_id AND h.id<>s.id),'[]'::jsonb)
             FROM selected s JOIN bene_fit.doc_chunk c ON c.id=s.id
             JOIN bene_fit.benefit_ver v ON v.id=s.benefit_ver_id
-            ORDER BY s.distance,v.meta_json->>'id' ''',(value,row[0],limit)).fetchall()
+            ORDER BY s.distance,v.meta_json->>'id' ''',(value,row[0],limit,national)).fetchall()
             results = []
             for rid,cid,field,text,locator,meta,distance,extra in rows:
                 primary = {'chunk_id':cid,'field':field,'text':text,'locator':locator,'cosine':1-float(distance)}
@@ -245,13 +255,14 @@ def main():
     sub = parser.add_subparsers(dest='command',required=True)
     sub.add_parser('init'); sub.add_parser('status'); sub.add_parser('activate')
     build_args = sub.add_parser('build'); build_args.add_argument('--limit',type=int,default=0)
+    build_args.add_argument('--device',choices=('cpu','cuda'),default='cpu',help='cuda for a full rebuild')
     search_args = sub.add_parser('search'); search_args.add_argument('query')
     search_args.add_argument('--allow-inactive',action='store_true')
     args = parser.parse_args()
     if args.command=='init':
         print(initialize())
     elif args.command=='build':
-        print(json.dumps(build(args.limit)))
+        print(json.dumps(build(args.limit,args.device)))
     elif args.command=='activate':
         activate(); print('Selected model activated')
     elif args.command=='search':

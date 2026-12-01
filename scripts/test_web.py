@@ -44,7 +44,7 @@ def main():
             assert "frame-ancestors" in headers["Content-Security-Policy"]
             assert "script-src 'self'" in headers["Content-Security-Policy"]
             assert get("/my")[0]==200 and 'id="guided-search"' in get("/my")[1]
-            assert get("/recommended")[0]==200 and 'id="question-controls"' in get("/recommended")[1]
+            assert get("/recommended")[0]==200 and 'id="condition-chips"' in get("/recommended")[1]
             assert "text/css" in get("/styles.css")[2]["Content-Type"]
             assert "text/javascript" in get("/app.js")[2]["Content-Type"]
             assert get("/profile_crypto.js")[0]==200
@@ -54,7 +54,7 @@ def main():
             assert 'personal-search' not in body
             assert 'api/catalog' not in body
             searched=get("/?q=test")[1]
-            assert 'id="guided-search"' in searched and 'id="question-controls"' in searched
+            assert 'id="guided-search"' in searched and 'id="condition-chips"' in searched
             assert 'data-query="test"' in searched
             assert get("/guided.js")[0]==200
             assert get('/progress')[0]==200 and 'embedding-meter' in get('/progress')[1]

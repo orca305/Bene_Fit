@@ -14,7 +14,6 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import auth_web
 from catalog import OUTPUT, norm
-from profile_ui import profile_body, recommended_body
 from guided_ui import guided_body
 from pg_db import connect as pg_connect
 from pg_catalog import records as pg_records, coverage as pg_coverage
@@ -69,25 +68,21 @@ def safe_link(url, label, button=False):
     return f'<a{cls} href="{esc(url)}" target="_blank" rel="noopener noreferrer">{esc(label)}</a>'
 
 
-def layout(title, body, active="/"):
-    account = '<a href="/account">계정</a>' if Handler.auth else ''
-    paths = {
-        "/": ("맞춤 혜택 검색", '<path d="M3 10 12 3l9 7v10H3z"/><path d="M9 20v-7h6v7"/>'),
-        "/recommended": ("나의 맞춤 혜택", '<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8L6.6 20l1-6-4.4-4.6 6.1-.9z"/>'),
-        "/my": ("마이페이지", '<circle cx="12" cy="8" r="4"/><path d="M4 21v-2a8 8 0 0 1 16 0v2"/>'),
-    }
+def layout(title, body, active="/", wide=False):
+    links = [("/", "혜택 찾기", ""), ("/my", "가족 정보", ' data-nav="family"')]
+    if Handler.auth:
+        links.append(("/account", "계정", ""))
     nav = ""
-    for path,(label,icon) in paths.items():
+    for path,label,extra in links:
         current = ' class="active" aria-current="page"' if active == path else ""
-        nav += f'<a href="{path}"{current}><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true">{icon}</svg>{label}</a>'
+        nav += f'<a href="{path}"{current}{extra}>{label}</a>'
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="내 조건에 맞는 생활 혜택을 발견하는 Bene_Fit">
 <title>{esc(title)} · Bene_Fit</title><link rel="stylesheet" href="/styles.css"><script src="/profile_crypto.js" defer></script><script src="/app.js" defer></script><script src="/guided.js" defer></script><script src="/rules.js" defer></script>
-</head><body><aside class="sidebar"><a class="brand" href="/"><span class="logo">BF</span><span>Bene<em>_Fit</em></span></a>
-<p class="brand-sub">Your Benefits, Your Best Friend.</p><div class="nav-label">MY BENEFITS</div><nav aria-label="주요 메뉴">{nav}</nav>
-<div class="sidebar-bottom">내 삶에 딱 맞는 혜택<br>가장 가까운 생활 혜택 친구.</div></aside><div class="app">
-<header class="topbar"><span>발견하는 혜택, 달라지는 일상</span><a href="/progress">데이터 준비 과정</a><a href="/my">나의 프로필</a>{account}</header>
-<main class="wrap">{body}<footer>Bene_Fit · Your Benefits, Your Best Friend.<br>최종 자격과 신청 가능 여부는 해당 기관의 공식 안내를 확인해 주세요. 같은 제도가 출처별로 표시될 수 있습니다.</footer></main></div></body></html>"""
+</head><body><header class="site-header"><div class="container"><a class="brand" href="/"><span class="logo">BF</span><span>Bene<em>_Fit</em></span></a>
+<nav aria-label="주요 메뉴">{nav}</nav></div></header>
+<main class="{"wide" if wide else "wrap"}">{body}</main>
+<footer class="container">Bene_Fit · Your Benefits, Your Best Friend.<br>최종 자격과 신청 가능 여부는 해당 기관의 공식 안내를 확인해 주세요. 같은 제도가 출처별로 표시될 수 있습니다.<br><a href="/progress">데이터 준비 과정</a></footer></body></html>"""
 
 
 def option(value, label, selected):
@@ -98,7 +93,7 @@ def listing(db, params):
     query=params.get("q",[""])[0].strip()
     if len(query)>200 or (query and not norm(query)):
         raise ValueError("한글·영문·숫자로 검색어를 입력해 주세요.")
-    return layout("가족 혜택 탐색",guided_body(query))
+    return layout("가족 혜택 탐색",guided_body(query),"/",True)
 
 
 def detail(record):
@@ -236,8 +231,9 @@ class Handler(BaseHTTPRequestHandler):
                 if self.use_postgres:
                     import pg_embeddings
                     try:
-                        # The browser drops other regions locally, so it needs spare candidates.
-                        result=pg_embeddings.search(query,100)
+                        # The browser drops other regions locally, so it needs spare candidates. Region is
+                        # never sent here; central programs are requested for the separate nationwide list.
+                        result=pg_embeddings.search(query,100,national=40)
                     except RuntimeError as error:
                         print(f'Semantic request failed: {type(error).__name__}',file=sys.stderr,flush=True)
                         return self.respond(503,json.dumps({'error':'EMBEDDING_UNAVAILABLE','message':'의미 검색을 준비 중입니다. 키워드 방식으로 안내합니다.'},ensure_ascii=False),'application/json; charset=utf-8')
@@ -246,9 +242,9 @@ class Handler(BaseHTTPRequestHandler):
                 result=embedding_search.search(query,20)
                 return self.respond(200,json.dumps(result,ensure_ascii=False),'application/json; charset=utf-8')
             if parsed.path == "/my":
-                return self.respond(200,layout("가족 정보·탐색",guided_body(),"/my"))
+                return self.respond(200,layout("가족 정보·탐색",guided_body(),"/my",True))
             if parsed.path == "/recommended":
-                return self.respond(200,layout("나의 맞춤 혜택",guided_body(),"/recommended"))
+                return self.respond(200,layout("나의 맞춤 혜택",guided_body(),"/",True))
             with closing(pg_connect() if self.use_postgres else sqlite3.connect(self.database.as_uri()+"?mode=ro",uri=True)) as db:
                 if parsed.path == "/api/catalog":
                     records=[]
