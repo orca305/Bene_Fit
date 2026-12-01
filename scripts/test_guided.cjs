@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions}=require("../web/guided.js");
+const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions,saveFamily,familySummary,applyFamily}=require("../web/guided.js");
 const match=require("../web/app.js");
 const ids=list=>list.map(x=>x.row.id);
 const vault=require("../web/profile_crypto.js");
@@ -228,6 +228,28 @@ async function main() {
   assert.ok(conditions({purpose:"housing"}).filter(c=>!c.core).every(c=>c.key==="tenure"));
   for(const purpose of ["birth","elder","housing","living","work","medical","education"])
    assert.ok(conditions({role:"self",purpose,region:"대전광역시",stage:"born",care:"single"}).every(c=>c.label),purpose);
+ }
+ {
+  // People are registered one at a time on the account screen.
+  let people=saveFamily([],{id:"p1",name:"  첫째  ",role:"child",region:"대전광역시",district:"유성구",age:"7"});
+  assert.deepEqual(people,[{id:"p1",name:"첫째",answers:{role:"child",region:"대전광역시",district:"유성구",age:7}}]);
+  assert.equal(familySummary(people[0]),"자녀 · 대전 유성구 · 만 7세");
+  people=saveFamily(people,{id:"p2",name:"",role:"parent",region:"",district:"",age:""});
+  assert.deepEqual([people.length,people[1],familySummary(people[1])],[2,{id:"p2",answers:{role:"parent"}},"지역·나이 미입력"]);
+  // Editing keeps other saved answers; a different person starts clean; emptied fields are removed.
+  const saved=[{id:"p3",answers:{role:"self",purpose:"housing",tenure:"monthly",age:30,region:"대전광역시"}}];
+  assert.deepEqual(saveFamily(saved,{id:"p3",name:"나",role:"self",region:"서울특별시",district:"",age:""})[0].answers,{role:"self",purpose:"housing",tenure:"monthly",region:"서울특별시"});
+  assert.deepEqual(saveFamily(saved,{id:"p3",name:"",role:"child",region:"",district:"",age:"5"})[0].answers,{role:"child",age:5});
+  assert.equal(saveFamily([],{id:"h",role:"household",age:"40",region:"",district:""})[0].answers.age,undefined);
+  assert.equal(saveFamily([],{id:"n",name:"가".repeat(30),role:"self"})[0].name.length,20);
+  assert.throws(()=>saveFamily(Array.from({length:50},(_,i)=>({id:"x"+i,answers:{}})),{id:"over",role:"self"}));
+  assert.ok(!Object.hasOwn(cleanFamilies({version:1,families:[{id:"a",name:7,answers:{}}]})[0],"name"));
+  // Picking a saved person replaces the person's facts and keeps only what is being searched.
+  const current={role:"self",purpose:"housing",region:"서울특별시",age:40,housingNeed:"rent",tenure:"own"};
+  assert.deepEqual(applyFamily(current,people[0].answers),{role:"child",purpose:"housing",region:"대전광역시",district:"유성구",age:7,housingNeed:"rent"});
+  assert.deepEqual(applyFamily({},saved[0].answers),saved[0].answers);
+  assert.equal(conditions(people[0].answers).find(c=>c.key==="age")?.text,"만 7세");
+  assert.ok(!conditions({role:"child"}).some(c=>c.key==="age"));
  }
  const family={version:1,families:[{id:"child-1",answers:{role:"child",purpose:"birth",months:6}},{id:"parent-1",answers:{role:"parent",purpose:"elder",age:72}},
   {id:"self-1",answers:{role:"self",purpose:"housing",housingNeed:"rent",tenure:"monthly"}}]};

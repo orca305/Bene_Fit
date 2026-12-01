@@ -9,7 +9,11 @@ def guided_body(query=""):
 <noscript><div class="note">조건으로 찾으려면 JavaScript가 필요합니다. 개인정보는 서버로 보내지 않습니다.</div></noscript>
 <fieldset id="guided-controls" disabled class="plain-fieldset">
 <div id="purpose-tiles" class="tiles" role="group" aria-label="지원 분야"></div>
-<p class="chips-title">내 조건 · 모두 선택이에요</p>
+<div class="chips-head"><p class="chips-title">내 조건 · 모두 선택이에요</p><button type="button" id="use-family" class="family-button">저장한 가족으로 찾기</button></div>
+<div id="family-quick" class="editor hidden"><div class="editor-head"><h2>저장한 가족으로 찾기</h2><button type="button" id="close-family" class="text-button">닫기</button></div>
+<p id="family-quick-message" role="status"></p>
+<form id="family-unlock-form" class="editor-number hidden"><label for="family-unlock-password" class="visually-hidden">보관 암호</label><input id="family-unlock-password" type="password" minlength="10" maxlength="256" autocomplete="current-password" placeholder="보관 암호" required><button type="submit">잠금 해제</button></form>
+<div id="family-options" class="editor-options"></div><p class="meta"><a href="/account">계정에서 가족 등록·수정</a></p></div>
 <div id="condition-chips" class="chips"></div>
 <div id="condition-editor" class="editor hidden"></div>
 <div class="reset-row"><button type="button" id="reset-conditions" class="reset-button">모두 지우기</button></div>
@@ -19,17 +23,27 @@ def guided_body(query=""):
 <div class="container results">
 <p id="guided-results-status" role="status" aria-live="polite"></p>
 <div id="result-lists"></div>
-<details id="family-section" class="panel"><summary>가족 정보 저장·불러오기</summary>
-<p class="meta">나이·지역·가족 조건은 이 브라우저에서만 쓰며 저장하면 암호로 잠가 보관합니다. 검색어·지원 분야·주거 및 생활비의 지원 종류만 이 PC의 검색 서버로 보내며 외부 AI로 전송하지 않습니다.</p>
-<div class="form-actions"><button type="button" id="load-family" class="secondary">저장한 가족 정보 불러오기</button><button id="show-save-family" class="secondary" type="button">지금 조건 저장</button></div>
-<p id="guided-message" role="status" aria-live="polite"></p>
-<section id="family-unlock" class="panel hidden"><h2>저장한 가족 정보</h2>
-<form id="family-unlock-form"><label for="family-unlock-password">보관 암호</label><input id="family-unlock-password" type="password" minlength="10" maxlength="256" autocomplete="current-password" required>
-<div class="form-actions"><button type="submit">잠금 해제</button><button id="close-family-unlock" type="button" class="secondary">불러오지 않고 계속</button><button id="delete-families" type="button" class="danger">저장한 가족 정보 삭제</button></div></form><p id="family-unlock-status" role="status"></p></section>
-<div id="family-picker" class="panel hidden"><h2>어느 가족의 정보를 사용할까요?</h2><div id="family-options" class="form-actions"></div></div>
-<section id="save-family-panel" class="panel hidden"><h2>선택 · 가족 정보 암호화 저장</h2><p class="meta">저장하지 않아도 결과를 볼 수 있습니다. 저장하는 경우에만 보관 암호가 필요합니다. 암호는 보관하지 않으며 분실하면 복구할 수 없습니다.</p>
-<form id="family-save-form"><label for="family-password">보관 암호 · 10자 이상</label><input id="family-password" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
-<label for="family-password-confirm">보관 암호 확인</label><input id="family-password-confirm" type="password" minlength="10" maxlength="256" autocomplete="new-password" required>
-<label class="storage-option"><input id="family-remember" type="checkbox">이 브라우저에 계속 저장 · 선택하지 않으면 이번 탭에만 암호화 보관</label>
-<div class="form-actions"><button type="submit">암호화 저장</button><button id="cancel-save-family" type="button" class="secondary">저장하지 않기</button></div></form><p id="family-save-status" role="status"></p></section>
-</details></div></section>"""
+</div></section>"""
+
+
+def family_body():
+    return """<section id="family-manager" class="panel"><h2>가족 정보</h2>
+<p class="meta">이 브라우저에만 암호로 잠가 저장하며 서버로 보내지 않아요. 암호를 잊으면 복구할 수 없어요.</p>
+<noscript><div class="note">가족 정보를 관리하려면 JavaScript가 필요합니다.</div></noscript>
+<fieldset id="family-controls" disabled class="plain-fieldset">
+<p id="manager-message" role="status" aria-live="polite"></p>
+<form id="unlock-family" class="hidden"><label for="unlock-family-password">보관 암호</label><input id="unlock-family-password" type="password" minlength="10" maxlength="256" autocomplete="current-password" required>
+<div class="form-actions"><button type="submit">잠금 해제</button></div><div id="locked-actions" class="form-actions"></div></form>
+<div id="family-list" class="hidden"><div id="family-cards" class="family-cards"></div>
+<div class="form-actions"><button type="button" id="add-family">+ 가족 추가</button><button type="button" id="lock-family" class="secondary">잠그기</button></div><div id="list-actions" class="form-actions"></div></div>
+<form id="family-form" class="hidden"><h3 id="family-form-title" tabindex="-1">가족 추가</h3>
+<div class="fields"><div><label for="member-name">이름(별명) · 선택</label><input id="member-name" maxlength="20" autocomplete="off"></div>
+<div><label for="member-role">대상</label><select id="member-role"></select></div>
+<div><label for="member-region">지역</label><select id="member-region"></select></div>
+<div><label for="member-district">시·군·구</label><select id="member-district"></select></div>
+<div><label for="member-age">만 나이</label><input id="member-age" type="number" min="0" max="120" step="1" inputmode="numeric"></div></div>
+<div id="new-password-fields" class="fields hidden"><div><label for="new-password">보관 암호 · 10자 이상</label><input id="new-password" type="password" minlength="10" maxlength="256" autocomplete="new-password"></div>
+<div><label for="new-password-confirm">보관 암호 확인</label><input id="new-password-confirm" type="password" minlength="10" maxlength="256" autocomplete="new-password"></div>
+<label class="storage-option"><input id="member-remember" type="checkbox">이 브라우저에 계속 저장 · 선택하지 않으면 이번 탭에만 보관</label></div>
+<div class="form-actions"><button type="submit">저장</button><button type="button" id="cancel-family" class="secondary">취소</button></div></form>
+</fieldset></section>"""

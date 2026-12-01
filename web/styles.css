@@ -66,7 +66,13 @@ footer.container{padding-top:24px;padding-bottom:32px}
 .more-button:hover,.hidden-button:hover{background:#e0f3f0}
 .hidden-button{border-style:dashed;background:transparent;color:#3d5955;font-weight:500;margin-bottom:18px}
 .region-hint{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:16px;background:#e0f3f0;border-radius:20px;padding:6px 22px;margin-bottom:36px}.region-hint p{margin:12px 0}
-#family-section>summary{min-height:32px;font-size:16px;font-weight:700}
+.chips-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;margin:20px 0 10px}.chips-head .chips-title{margin:0}
+.family-button{background:transparent;border:1px solid #a8ddd6;border-radius:999px;color:#fff;font-weight:500}.family-button:hover{background:#05645c}
+#family-quick{margin:0 0 16px}#family-quick .editor-number{margin-bottom:12px}#family-quick .editor-number input{width:240px}
+#family-manager input,#family-manager select{margin-bottom:4px}
+.family-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:14px}
+.family-card{border:1px solid #dbe9e6;border-radius:18px;padding:18px}.family-card h3{margin:0;font-size:18px;overflow-wrap:anywhere}.family-card .form-actions{margin-top:12px;gap:8px}
+#new-password-fields{margin-top:20px}#new-password-fields .storage-option{grid-column:1/-1}
 @media(max-width:600px){
  .hero-band h1{font-size:25px}.tiles{grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.tiles .tile{min-height:64px;font-size:14px;padding:6px}
  .hero-search button{padding:0 18px}.results .grid{grid-template-columns:minmax(0,1fr)}

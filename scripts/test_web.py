@@ -43,7 +43,12 @@ def main():
             assert "<script>" not in body
             assert "frame-ancestors" in headers["Content-Security-Policy"]
             assert "script-src 'self'" in headers["Content-Security-Policy"]
-            assert get("/my")[0]==200 and 'id="guided-search"' in get("/my")[1]
+            # Family profiles moved to the account screen; the old address redirects there.
+            for path in ("/account","/my"):
+                status,account,_=get(path)
+                assert status==200 and 'id="family-manager"' in account and 'id="guided-search"' not in account
+            assert 'href="/account"' in body and 'id="use-family"' in body and 'id="family-manager"' not in body
+            assert get("/family.js")[0]==200
             assert get("/recommended")[0]==200 and 'id="condition-chips"' in get("/recommended")[1]
             assert "text/css" in get("/styles.css")[2]["Content-Type"]
             assert "text/javascript" in get("/app.js")[2]["Content-Type"]

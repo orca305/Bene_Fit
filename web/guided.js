@@ -125,9 +125,11 @@ function cleanFamilies(value) {
  if(!value || value.version!==1 || !Array.isArray(value.families)) throw new Error("INVALID_FAMILIES");
  return value.families.slice(0,50).map(item=>{
   if(!item || typeof item.id!=="string" || !/^[a-zA-Z0-9-]{1,80}$/.test(item.id)) throw new Error("INVALID_FAMILY_ID");
-  return {id:item.id,answers:cleanAnswers(item.answers)};
+  const name=cleanName(item.name);
+  return {id:item.id,...(name?{name}:{}),answers:cleanAnswers(item.answers)};
  });
 }
+function cleanName(value) { return typeof value==="string"?value.trim().slice(0,20):""; }
 function semanticParams(input,query="") {
  const a=cleanAnswers(input),params=new URLSearchParams();
  if(query)params.set("q",query);
@@ -207,9 +209,37 @@ const TILE_LABELS={housing:"주거",living:"생활비",birth:"출산·육아",wo
 const CHIP_LABELS={role:"대상",region:"지역",district:"시·군·구",age:"나이",housingNeed:"필요한 도움",tenure:"거주 형태",livingNeed:"필요한 도움",workNeed:"필요한 도움",workState:"활동 상황",medicalNeed:"필요한 도움",educationStage:"교육 단계",educationNeed:"필요한 도움",need:"필요한 도움",cohabitation:"함께 사는 형태",stage:"출산 전·후",months:"생후 개월 수",order:"몇째 자녀",children:"자녀 수",care:"양육 상황",recognized:"한부모 인정"};
 // Shown as empty chips when missing; the rest appear under "add a condition".
 const CORE_FIELDS=["role","region","district","age","housingNeed","livingNeed","workNeed","medicalNeed","educationNeed","need","stage"];
+// Add or replace one person from the account form. Answers saved earlier stay unless the person changes.
+function saveFamily(families,entry) {
+ const old=families.find(x=>x.id===entry.id),before=old?.answers||{};
+ const changedPerson=before.role && entry.role && before.role!==entry.role;
+ const answers=changedPerson?{}:{...before};
+ for(const key of ["role","region","district","age"]) {
+  if(entry[key]===""||entry[key]===undefined)delete answers[key];else answers[key]=key==="age"?Number(entry[key]):entry[key];
+ }
+ const saved=cleanFamilies({version:1,families:[{id:entry.id,name:entry.name,answers}]})[0];
+ const next=old?families.map(x=>x.id===entry.id?saved:x):[...families,saved];
+ if(next.length>50)throw new Error("LIMIT");
+ return next;
+}
+function familySummary(family) {
+ const a=family.answers;
+ const place=a.region?SHORT_REGIONS[a.region]+(a.district?" "+a.district:""):"";
+ // Without a nickname the role is the title, so the summary does not repeat it.
+ return [family.name&&ROLES[a.role],place,a.age===undefined?"":"만 "+a.age+"세"].filter(Boolean).join(" · ")||"지역·나이 미입력";
+}
+// Search for a saved person: their facts replace the current ones. Only the search topic carries over.
+function applyFamily(current,family) {
+ const now=cleanAnswers(current);
+ if(!now.purpose)return cleanAnswers(family);
+ const topic=Object.fromEntries(Object.entries(now).filter(([key])=>key==="purpose"||key==="need"||key.endsWith("Need")));
+ return cleanAnswers({...family,...topic});
+}
 function conditions(input) {
- const answers=cleanAnswers(input);
- return questions(answers).filter(q=>q.key!=="purpose").map(q=>{
+ const answers=cleanAnswers(input),asked=questions(answers);
+ // A saved person can bring an age before a topic is chosen; show it so it can be seen and removed.
+ if(answers.age!==undefined && !asked.some(q=>q.key==="age"))asked.push({key:"age",title:"지원받을 분의 만 나이는 얼마인가요?",why:"혜택을 받을 한 사람의 나이입니다. 다른 가족의 나이를 대신 적용하지 않아요.",max:120});
+ return asked.filter(q=>q.key!=="purpose").map(q=>{
   const value=answers[q.key],option=q.options?.find(([key])=>key===value);
   const text=value===undefined?"":option?option[1]:q.key==="age"?"만 "+value+"세":q.key==="months"?"생후 "+value+"개월":q.key==="order"?value+"번째":value+"명";
   return {...q,label:CHIP_LABELS[q.key],value,text,core:CORE_FIELDS.includes(q.key)};
@@ -219,14 +249,12 @@ function initializeGuided() {
  const root=document.getElementById("guided-search");if(!root) return;
  const el=id=>document.getElementById(id),make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined) node.textContent=text;if(cls) node.className=cls;return node;};
  const button=(text,cls,action)=>{const node=make("button",text,cls);node.type="button";node.addEventListener("click",action);return node;};
- let answers={},query=root.dataset.query||"",records=null,families=[],familyId=null,loadVersion=0,renderVersion=0;
+ let answers={},query=root.dataset.query||"",records=null,loadVersion=0,renderVersion=0;
  let editing=null,adding=false,lists=null,shown={},showHidden=false,note="";
  const cache=new Map();
 
  function apply(key,value) {
-  const role=answers.role;
   answers=updateAnswers(answers,key,value);
-  if(key==="role" && role && answers.role!==role)familyId=null;
   editing=null;adding=false;drawConditions();search();
  }
  function closeEditor() {editing=null;adding=false;drawConditions();}
@@ -364,50 +392,46 @@ function initializeGuided() {
   parts.push(make("p","관련 있는 안내를 모은 것이며 자격 충족을 뜻하지 않아요. 신청 전에 공식 안내를 확인하세요.","meta"));
   el("result-lists").replaceChildren(...parts);
  }
- function reset() {
-  loadVersion++;answers={};query="";families=[];familyId=null;editing=null;adding=false;
-  el("search-input").value="";el("family-unlock-form").reset();el("family-save-form").reset();
-  for(const id of ["family-picker","family-unlock","save-family-panel"])el(id).classList.add("hidden");
-  el("family-options").replaceChildren();el("guided-message").textContent="";drawConditions();search();
+ // Saved people are managed on the account screen; here they can only be picked to search for.
+ function closeFamily() {loadVersion++;el("family-unlock-form").reset();el("family-options").replaceChildren();el("family-quick").classList.add("hidden");}
+ const familyMessage=text=>{el("family-quick-message").textContent=text;};
+ const stored=()=>sessionStorage.getItem(FAMILY_KEY)||localStorage.getItem(FAMILY_KEY);
+ let wanted=null;
+ function openFamily() {
+  closeFamily();el("family-quick").classList.remove("hidden");
+  let saved=null;
+  try {saved=stored();} catch {familyMessage("브라우저 저장소를 사용할 수 없습니다.");}
+  el("family-unlock-form").classList.toggle("hidden",!saved);
+  familyMessage(saved?"":"저장한 가족이 없어요. 계정 화면에서 먼저 등록해 주세요.");
+  if(saved)el("family-unlock-password").focus();
  }
- const message=text=>{el("guided-message").textContent=text;};
- const openFamily=()=>{el("family-section").open=true;el("family-section").scrollIntoView({block:"start"});};
- el("search-form").addEventListener("submit",event=>{event.preventDefault();query=el("search-input").value.trim().slice(0,200);drawConditions();search();});
- el("reset-conditions").addEventListener("click",reset);
- document.addEventListener("keydown",event=>{if(event.key==="Escape" && (editing||adding))closeEditor();});
- document.querySelector('[data-nav="family"]')?.addEventListener("click",event=>{event.preventDefault();openFamily();});
- function stored() {return sessionStorage.getItem(FAMILY_KEY)||localStorage.getItem(FAMILY_KEY);}
- el("load-family").addEventListener("click",()=>{try {if(!stored()) {message("저장한 가족 정보가 없습니다. 저장 없이 바로 찾아도 됩니다.");return;}el("family-unlock").classList.remove("hidden");}catch {message("브라우저 저장소를 사용할 수 없습니다. 저장 없이 이용해 주세요.");}});
- el("close-family-unlock").addEventListener("click",()=>{loadVersion++;el("family-unlock-form").reset();el("family-unlock").classList.add("hidden");});
+ function pick(family) {answers=applyFamily(answers,family.answers);editing=null;adding=false;closeFamily();drawConditions();search();}
+ el("use-family").addEventListener("click",openFamily);
+ el("close-family").addEventListener("click",closeFamily);
  el("family-unlock-form").addEventListener("submit",async event=>{
   event.preventDefault();const version=++loadVersion,submit=event.submitter;submit.disabled=true;
   try {
-   const loaded=await BFVault.decrypt(JSON.parse(stored()),el("family-unlock-password").value);
+   const families=cleanFamilies(await BFVault.decrypt(JSON.parse(stored()),el("family-unlock-password").value));
    if(version!==loadVersion)return;
-   families=cleanFamilies(loaded);el("family-unlock-form").reset();el("family-unlock").classList.add("hidden");el("family-picker").classList.remove("hidden");el("family-options").replaceChildren();
-   families.forEach((family,i)=>el("family-options").append(button((ROLES[family.answers.role]||"대상 미선택")+" · "+(i+1)+"번째 저장","secondary",()=>{answers={...family.answers};familyId=family.id;editing=null;adding=false;drawConditions();search();el("headline").scrollIntoView({block:"start"});})));
-  } catch {el("family-unlock-status").textContent="암호가 다르거나 저장 정보가 손상되었습니다.";}finally {submit.disabled=false;}
+   el("family-unlock-form").reset();el("family-unlock-form").classList.add("hidden");familyMessage("");
+   const asked=families.find(x=>x.id===wanted);wanted=null;
+   if(asked)return pick(asked);
+   el("family-options").replaceChildren(...families.map(family=>button((family.name||ROLES[family.answers.role]||"이름 없음")+" · "+familySummary(family),"option",()=>pick(family))));
+  } catch {if(version===loadVersion)familyMessage("암호가 다르거나 저장 정보가 손상되었습니다.");}
+  finally {submit.disabled=false;}
  });
- el("delete-families").addEventListener("click",()=>{try {loadVersion++;sessionStorage.removeItem(FAMILY_KEY);localStorage.removeItem(FAMILY_KEY);families=[];familyId=null;el("family-options").replaceChildren();el("family-picker").classList.add("hidden");el("family-unlock-form").reset();el("family-unlock").classList.add("hidden");message("저장한 가족 정보를 삭제했습니다.");}catch {el("family-unlock-status").textContent="삭제하지 못했습니다. 브라우저 사이트 데이터를 확인해 주세요.";}});
- el("show-save-family").addEventListener("click",()=>{if(!Object.keys(answers).length) {message("저장할 조건이 아직 없어요.");return;}el("save-family-panel").classList.remove("hidden");el("family-save-status").textContent="";});
- el("cancel-save-family").addEventListener("click",()=>{el("family-save-form").reset();el("save-family-panel").classList.add("hidden");});
- el("family-save-form").addEventListener("submit",async event=>{
-  event.preventDefault();const output=el("family-save-status"),password=el("family-password"),confirmation=el("family-password-confirm"),submit=event.submitter;
-  if(password.value!==confirmation.value) {output.textContent="보관 암호가 일치하지 않습니다.";return;}
-  submit.disabled=true;const saveVersion=renderVersion,saveLoadVersion=loadVersion;
-  try {
-   if(stored() && !families.length) {output.textContent="기존 가족 정보를 먼저 불러와 주세요. 덮어쓰지 않고 가족별로 추가합니다.";return;}
-   const id=familyId||crypto.randomUUID(),next=families.filter(x=>x.id!==id).concat([{id,answers:cleanAnswers(answers)}]);
-   if(next.length>50)throw new Error("LIMIT");
-   const envelope=await BFVault.encrypt({version:1,families:next},password.value),raw=JSON.stringify(envelope);
-   if(saveVersion!==renderVersion || saveLoadVersion!==loadVersion)return;
-   if(el("family-remember").checked){localStorage.setItem(FAMILY_KEY,raw);sessionStorage.removeItem(FAMILY_KEY);}else{sessionStorage.setItem(FAMILY_KEY,raw);localStorage.removeItem(FAMILY_KEY);}
-   families=next;familyId=id;el("family-save-form").reset();output.textContent="선택한 가족 정보를 암호화해 저장했습니다.";
-  }catch {output.textContent="암호화 저장하지 못했습니다. 저장하지 않아도 계속 이용할 수 있습니다.";}finally {submit.disabled=false;}
- });
+ function reset() {
+  answers={};query="";editing=null;adding=false;wanted=null;
+  el("search-input").value="";closeFamily();drawConditions();search();
+ }
+ el("search-form").addEventListener("submit",event=>{event.preventDefault();query=el("search-input").value.trim().slice(0,200);drawConditions();search();});
+ el("reset-conditions").addEventListener("click",reset);
+ document.addEventListener("keydown",event=>{if(event.key==="Escape" && (editing||adding))closeEditor();});
  el("search-input").value=query;
- if(location.pathname==="/my")el("family-section").open=true;
  el("guided-controls").disabled=false;drawConditions();search();
+ // The account screen links here with a random profile ID, never with the person's details.
+ const linked=/^#family=([a-zA-Z0-9-]{1,80})$/.exec(location.hash);
+ if(linked) {wanted=linked[1];history.replaceState(null,"",location.pathname+location.search);openFamily();}
 }
-if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions};
+if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions,saveFamily,familySummary,applyFamily};
 if(typeof document!=="undefined") initializeGuided();

@@ -14,7 +14,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 
 import auth_web
 from catalog import OUTPUT, norm
-from guided_ui import guided_body
+from guided_ui import guided_body, family_body
 from pg_db import connect as pg_connect
 from pg_catalog import records as pg_records, coverage as pg_coverage
 WEB = Path(__file__).resolve().parents[1] / 'web'
@@ -69,16 +69,13 @@ def safe_link(url, label, button=False):
 
 
 def layout(title, body, active="/", wide=False):
-    links = [("/", "혜택 찾기", ""), ("/my", "가족 정보", ' data-nav="family"')]
-    if Handler.auth:
-        links.append(("/account", "계정", ""))
     nav = ""
-    for path,label,extra in links:
+    for path,label in (("/", "혜택 찾기"), ("/account", "계정")):
         current = ' class="active" aria-current="page"' if active == path else ""
-        nav += f'<a href="{path}"{current}{extra}>{label}</a>'
+        nav += f'<a href="{path}"{current}>{label}</a>'
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="내 조건에 맞는 생활 혜택을 발견하는 Bene_Fit">
-<title>{esc(title)} · Bene_Fit</title><link rel="stylesheet" href="/styles.css"><script src="/profile_crypto.js" defer></script><script src="/app.js" defer></script><script src="/guided.js" defer></script><script src="/rules.js" defer></script>
+<title>{esc(title)} · Bene_Fit</title><link rel="stylesheet" href="/styles.css"><script src="/profile_crypto.js" defer></script><script src="/app.js" defer></script><script src="/guided.js" defer></script><script src="/family.js" defer></script><script src="/rules.js" defer></script>
 </head><body><header class="site-header"><div class="container"><a class="brand" href="/"><span class="logo">BF</span><span>Bene<em>_Fit</em></span></a>
 <nav aria-label="주요 메뉴">{nav}</nav></div></header>
 <main class="{"wide" if wide else "wrap"}">{body}</main>
@@ -194,7 +191,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.auth and auth_web.get(self,self.auth,layout,parsed.path,parsed.query):
                 return
             params=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=12)
-            if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/progress.js","/rules.js"):
+            if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/family.js","/progress.js","/rules.js"):
                 content_type = "text/css; charset=utf-8" if parsed.path.endswith(".css") else "text/javascript; charset=utf-8"
                 return self.respond(200,(WEB/parsed.path[1:]).read_text(encoding="utf-8-sig"),content_type)
             if parsed.path == '/progress':
@@ -241,8 +238,12 @@ class Handler(BaseHTTPRequestHandler):
                 import embedding_search
                 result=embedding_search.search(query,20)
                 return self.respond(200,json.dumps(result,ensure_ascii=False),'application/json; charset=utf-8')
+            if parsed.path == "/account":
+                # Reached only while sign-in is off; family profiles work without an account.
+                body='<h1>계정</h1><section class="panel"><p>계정 로그인은 아직 준비 중이에요.</p></section>'+family_body()
+                return self.respond(200,layout("계정",body,"/account"))
             if parsed.path == "/my":
-                return self.respond(200,layout("가족 정보·탐색",guided_body(),"/my",True))
+                return self.respond(303,"",headers=(("Location","/account"),))
             if parsed.path == "/recommended":
                 return self.respond(200,layout("나의 맞춤 혜택",guided_body(),"/",True))
             with closing(pg_connect() if self.use_postgres else sqlite3.connect(self.database.as_uri()+"?mode=ro",uri=True)) as db:

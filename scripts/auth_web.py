@@ -9,6 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 import psycopg
 
 import auth
+from guided_ui import family_body
 from pg_db import connect
 
 STATE_COOKIE, SESSION_COOKIE = 'bf_state', 'bf_session'
@@ -96,7 +97,7 @@ def get(handler, service, layout, path, query):
             token = cookie_value(handler, SESSION_COOKIE)
             with service.open_db() as db:
                 member = auth.session(db, token)
-            page(handler, layout, 200, account_body(service, token, member))
+            page(handler, layout, 200, account_body(service, token, member) + family_body())
         elif not service.limiter.allow(handler.client_address[0]):
             page(handler, layout, 429, message('로그인 시도가 많습니다. 잠시 뒤 다시 해 주세요.'))
         elif path == '/auth/kakao/start':
