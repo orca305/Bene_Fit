@@ -17,6 +17,9 @@ from pg_db import ROOT, connect
 OUT = ROOT / 'data/migration'
 KNOWLEDGE = ROOT / 'data/knowledge/knowledge.sqlite'
 CATALOG = ROOT / 'data/normalized/catalog.sqlite'
+# Collected files, including the housing notice lists the database must match.
+HOUSING = ROOT / 'data/collection'
+NOTICE_PROVIDERS = ('myhome', 'lh-notice')
 NS = uuid.uuid5(uuid.NAMESPACE_URL, 'https://github.com/orca305/Bene_Fit')
 
 
@@ -30,6 +33,30 @@ def packed(value):
 
 def digest(value):
     return hashlib.sha256(value.encode('utf-8')).hexdigest()
+
+
+def notice_groups(provider, rows):
+    """Collected notice rows by the identifier of their source record."""
+    by_id = defaultdict(list)
+    for row in rows:
+        if provider == 'myhome':
+            key = f"{row['pblancId']}:{row['houseSn']}"
+        else:
+            key = ':'.join(str(row.get(k, '')) for k in
+                ('PAN_ID','UPP_AIS_TP_CD','AIS_TP_CD','SPL_INF_TP_CD','CCR_CNNT_SYS_DS_CD'))
+        by_id[key].append(row)
+    return by_id
+
+
+def collected_notices(provider):
+    return json.loads((HOUSING / provider / 'catalog.json').read_text(encoding='utf-8'))
+
+
+def latest_notices(pg, provider):
+    """Each notice record's newest stored rows. Earlier snapshots stay as history."""
+    return pg.execute('''SELECT DISTINCT ON (r.id) r.ext_id,s.raw_json FROM bene_fit.src_snapshot s
+        JOIN bene_fit.src_record r ON r.id=s.src_record_id WHERE r.src_cd=%s AND r.type_cd='notice'
+        ORDER BY r.id,s.fetch_dttm DESC,s.id DESC''',(provider,)).fetchall()
 
 
 def source_db(path):
@@ -70,9 +97,7 @@ def copy_data(pg):
             raise ValueError('Catalog and knowledge records differ')
         labels = {'gov24':'정부24', 'welfare-central':'복지로 중앙부처', 'welfare-local':'복지로 지자체',
                   'myhome':'마이홈 임대주택 공고', 'lh-notice':'LH 임대 공고'}
-        housing = {}
-        for provider in ('myhome', 'lh-notice'):
-            housing[provider] = json.loads((ROOT / 'data/collection' / provider / 'catalog.json').read_text(encoding='utf-8'))
+        housing = {provider:collected_notices(provider) for provider in NOTICE_PROVIDERS}
         counts = Counter(r['source'] for r in records.values())
         counts.update({s:len(rows) for s, rows in housing.items()})
         run_ids = {s:uid('run', s + ':sqlite-import-v1') for s in labels}
@@ -84,17 +109,7 @@ def copy_data(pg):
             stats['ingest_run'] = copy_rows(pg, 'ingest_run', 'id,src_cd,ds_nm,start_dttm,end_dttm,stat_cd,fetch_cnt',
                 ((run_ids[s], s, 'sqlite-import-v1', now, now, 'complete', counts[s]) for s in labels))
             stats['benefit'] = copy_rows(pg, 'benefit', 'id', ((uid('program', rid),) for rid in records))
-            groups = {}
-            for provider, rows in housing.items():
-                by_id = defaultdict(list)
-                for row in rows:
-                    if provider == 'myhome':
-                        key = f"{row['pblancId']}:{row['houseSn']}"
-                    else:
-                        key = ':'.join(str(row.get(k, '')) for k in
-                            ('PAN_ID','UPP_AIS_TP_CD','AIS_TP_CD','SPL_INF_TP_CD','CCR_CNNT_SYS_DS_CD'))
-                    by_id[key].append(row)
-                groups[provider] = by_id
+            groups = {provider:notice_groups(provider, rows) for provider, rows in housing.items()}
             def source_records():
                 for rid, r in records.items():
                     yield (uid('record',rid),r['source'],r['source_id'],'program',uid('program',rid),rid)
@@ -223,12 +238,9 @@ def verify(pg, manifests=None, root=ROOT):
                 WHERE n.type_cd='condition' AND s.aply_round_id IS NULL'''):
             if payload!=conditions[payload['id']]:raise ValueError('Condition draft payload changed during migration')
         housing_counts={}
-        for provider in ('myhome','lh-notice'):
-            original=json.loads((ROOT/'data/collection'/provider/'catalog.json').read_text(encoding='utf-8'))
-            copied=[]
-            for payload, in pg.execute('''SELECT s.raw_json FROM bene_fit.src_snapshot s JOIN bene_fit.src_record r ON r.id=s.src_record_id
-                WHERE r.src_cd=%s AND r.type_cd='notice' ''',(provider,)):
-                copied.extend(payload['rows'])
+        for provider in NOTICE_PROVIDERS:
+            original=collected_notices(provider)
+            copied=[row for _,payload in latest_notices(pg,provider) for row in payload['rows']]
             if Counter(map(packed,copied))!=Counter(map(packed,original)):
                 raise ValueError('Raw housing notice rows changed or were lost')
             housing_counts[provider]=len(copied)
@@ -238,7 +250,7 @@ def verify(pg, manifests=None, root=ROOT):
         if bad or mirror_approved:raise ValueError('Invalid evidence or unexpectedly approved rules')
         review=reconcile(pg,manifests,root)
         return {'status':'passed','counts':actual,'housing_rows':housing_counts,'bad_evidence':bad,'approved_rules':approved,'embedding_models':models,'review_scope':review,
-                'checks':['all normalized fields and metadata','all snapshot hashes','all chunks and exact offsets','all evidence quotations','all condition payloads','all housing raw rows','all notice round rows against manifests'],
+                'checks':['all normalized fields and metadata','all snapshot hashes','all chunks and exact offsets','all evidence quotations','all condition payloads','latest housing raw rows','all notice round rows against manifests'],
                 'postgres_version':pg.execute('SHOW server_version').fetchone()[0]}
 
 

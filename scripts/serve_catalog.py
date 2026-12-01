@@ -1,6 +1,7 @@
 """Local read-only benefits browser. Run: python scripts/serve_catalog.py"""
 import argparse
 from contextlib import closing
+import datetime as dt
 import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -19,6 +20,9 @@ from guided_ui import guided_body, family_body
 from pg_db import connect as pg_connect, wait_for_database
 from pg_catalog import records as pg_records, coverage as pg_coverage
 WEB = Path(__file__).resolve().parents[1] / 'web'
+REFRESH_STATUS = Path(__file__).resolve().parents[1] / 'data/refresh/last-run.json'
+# The daily run can start late, so only two missed days count as stale.
+STALE_AFTER = dt.timedelta(hours=48)
 SEMANTIC_PURPOSES = {'birth':'출산 육아 양육 지원', 'elder':'노인 부모님 생활 돌봄 지원',
     'housing':'주거 임대 보증금 지원', 'living':'생활비 생계 지원', 'work':'취업 창업 지원',
     'medical':'건강 의료비 지원', 'education':'교육 장학금 지원'}
@@ -27,6 +31,25 @@ SEMANTIC_INTENTS = {
                 'public':'공공임대 국민임대 행복주택 공급', 'repair':'집수리 주택개량 주거환경 개선 지원'},
     'living': {'daily':'생활비 생계 지원', 'energy':'전기 가스 난방 에너지 비용 지원',
                'emergency':'긴급복지 위기 생계 지원', 'reduction':'공공요금 감면 지원'}}
+
+
+def refresh_status(path=None, now=None):
+    """The last data refresh, without error texts or file paths."""
+    try:
+        value = json.loads((path or REFRESH_STATUS).read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return {'known':False}
+    success = value.get('last_success_at')
+    if not success and value.get('status') == 'success' and not value.get('plan_only'):
+        success = value.get('finished_at')
+    try:
+        stale = not success or (now or dt.datetime.now().astimezone())-dt.datetime.fromisoformat(success) > STALE_AFTER
+    except (TypeError, ValueError):
+        success, stale = None, True
+    records = value.get('records') or {}
+    return {'known':True, **{key:value.get(key) for key in ('status', 'outcome', 'step', 'finished_at')},
+            'last_success_at':success, 'stale':stale, 'added':records.get('added'), 'changed':records.get('changed'),
+            'missing':(value.get('plan') or {}).get('missing_programs')}
 
 
 def semantic_query(params):
@@ -104,6 +127,8 @@ def detail(record):
 {safe_link(f['apply_url'],'공식 신청처 보기',True) if f.get('apply_url') else ''}</div>"""
     if not record["detail_available"]:
         body+='<div class="note">상세 정보를 아직 수집하지 못했습니다. 현재는 목록의 요약 정보이며, 누락 항목은 공식 안내에서 확인해 주세요.</div>'
+    if record.get('source_missing'):
+        body+='<div class="note warning">최근 원본 목록에서 확인되지 않은 제도예요. 끝났거나 바뀌었을 수 있으니 신청 전에 해당 기관에 확인해 주세요.</div>'
     body+='<div class="note">적용 지역과 신청 자격은 검증 전입니다. 신청 기한이 표시되어 있어도 현재 접수 중이라는 뜻은 아닙니다.</div>'
     body+=f'<section class="panel" id="rule-check" data-record-id="{esc(record["id"])}"><h2>조건 검토 상태</h2><button type="button" id="load-rule-check" class="secondary">검토 상태 확인</button><div id="rule-check-output" role="status" aria-live="polite"></div></section>'
     for field,label in LABELS.items():
@@ -200,11 +225,15 @@ class Handler(BaseHTTPRequestHandler):
 <section class="panel" id="embedding-progress"><h2>임베딩 준비 현황</h2>
 <p id="embedding-state" role="status">진행 상황 확인 중</p><progress id="embedding-meter" max="1" value="0" style="width:100%"></progress>
 <p id="embedding-count"></p><p id="embedding-speed"></p><p id="embedding-updated" class="meta"></p></section>
+<section class="panel" id="refresh-status"><h2>자료 갱신</h2>
+<p id="refresh-state" role="status">확인 중</p><p id="refresh-detail" class="meta"></p></section>
 <ol><li>수집한 원문·검색 조각 준비: 완료</li><li>전체 임베딩 생성: <span id="embedding-step-two">확인 중</span></li>
 <li>검색 기능: KURE-v3 공식 근거 검색</li><li>웹 연결: 전체 생성·활성화 후 의미 검색 제공</li></ol>
 <p>페이지는 5초마다 갱신됩니다. 창을 닫아도 생성은 계속됩니다. 유사도 검색은 자격 충족 판정이 아닙니다.</p>
 <a href="/">혜택 검색으로 이동</a><script src="/progress.js" defer></script>'''
                 return self.respond(200,layout('데이터 준비 과정',body))
+            if parsed.path == '/api/refresh-status':
+                return self.respond(200,json.dumps(refresh_status()),'application/json; charset=utf-8')
             if parsed.path == '/api/embedding-status':
                 import embedding_search
                 import pg_embeddings
@@ -252,13 +281,15 @@ class Handler(BaseHTTPRequestHandler):
                     records=[]
                     fields=("name","agency","category","summary","target","criteria","benefit","region","district","life_stage")
                     rows=pg_records(db) if self.use_postgres else (json.loads(raw) for raw, in db.execute("SELECT record FROM benefits ORDER BY id"))
-                    owners={}
+                    owners,gone={},set()
                     if self.use_postgres:
-                        from pg_catalog import org_regions,org_rows
+                        from pg_catalog import org_regions,org_rows,missing_ids
                         from profile_ui import REGIONS
                         owners=org_regions(org_rows(db),REGIONS)
+                        gone=missing_ids(db)
                     for row in rows:
                         records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} | owners.get(row.get("id"),{}) |
+                            ({"source_missing":True} if row.get("id") in gone else {}) |
                             {"fields":{k:v for k,v in row["fields"].items() if k in fields},
                              "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})
                     return self.respond(200,json.dumps({"records":records},ensure_ascii=False),"application/json; charset=utf-8")
@@ -269,7 +300,10 @@ class Handler(BaseHTTPRequestHandler):
                     if len(identifier)>200:
                         raise ValueError("제도 ID를 확인해 주세요.")
                     if self.use_postgres:
+                        from pg_catalog import missing_ids
                         record=next(pg_records(db,identifier),None)
+                        if record and identifier in missing_ids(db):
+                            record={**record,'source_missing':True}
                     else:
                         raw=db.execute('SELECT record FROM benefits WHERE id=?',(identifier,)).fetchone()
                         record=json.loads(raw[0]) if raw else None

@@ -1,11 +1,12 @@
-"""Refresh collected benefit programs without erasing history.
+"""Refresh collected benefit programs and housing notices without erasing history.
 
 collect  Fetch the program lists, and details of new or changed welfare programs, into a batch folder.
 prepare  Merge them with the live collection and rebuild the catalog and knowledge files in that folder.
 apply    Plan by default. --rehearse applies to a restored copy and rolls back. --confirm backs up
          PostgreSQL, appends versions, verifies everything and moves the rebuilt files into place.
 
-Housing notices are not refreshed. Programs missing from a source are kept and marked, not deleted.
+Programs missing from a source are kept and marked, not deleted. Notices that leave their list are
+kept; a notice list that cannot be collected is left as it was without stopping the programs.
 """
 import argparse
 import contextlib
@@ -38,6 +39,9 @@ VOLATILE = {'gov24-list':('조회수',), 'welfare-central':('inqNum',), 'welfare
 # catalog.build reads each program's collection time from these list pages.
 TIMED = ('gov24-list', 'welfare-central', 'welfare-local')
 WELFARE = ('welfare-central', 'welfare-local')
+# Row numbers and totals of one response are not notice content.
+NOTICE_VOLATILE = {'lh-notice':('RNUM', 'ALL_CNT')}
+NOTICE_REQUESTS = 40
 MAX_MISSING = 0.05
 BATCH = re.compile(r'\d{8}-\d{6}')
 # Built files that replace the live ones, relative to the data root.
@@ -73,6 +77,38 @@ def merge_rows(old, new, key, volatile=()):
     merged = [fresh[row[key]] if row[key] in changed else row for row in old]
     merged += [row for row in new if row[key] in added]
     return merged, {'added':set(added), 'changed':changed, 'missing':previous.keys() - fresh.keys()}
+
+
+def merge_notices(provider, old, new):
+    """merge_rows for notices, which can have several rows per identifier."""
+    def content(group):
+        skip = NOTICE_VOLATILE.get(provider, ())
+        return sorted(migrate_postgres.packed({k:v for k, v in row.items() if k not in skip}) for row in group)
+    previous = migrate_postgres.notice_groups(provider, old)
+    fresh = migrate_postgres.notice_groups(provider, new)
+    changed = {i for i in fresh.keys() & previous.keys() if content(fresh[i]) != content(previous[i])}
+    added = fresh.keys() - previous.keys()
+    merged = [row for i in previous for row in (fresh[i] if i in changed else previous[i])]
+    merged += [row for i in fresh if i in added for row in fresh[i]]
+    return merged, {'added':set(added), 'changed':changed, 'missing':previous.keys() - fresh.keys()}
+
+
+def collect_notices(fresh, summary):
+    """One failed notice list is reported and skipped; programs do not depend on it."""
+    saved = fresh/'notice-scope.json'
+    if saved.exists():
+        scope = load(saved)
+    else:
+        scope = collection.year_scope(dt.datetime.now(dt.timezone(dt.timedelta(hours=9))).date())
+        write(saved, scope)
+    collection.BUDGET = collection.calls + NOTICE_REQUESTS
+    summary['notices'] = {}
+    for spec in collection.notice_specs(scope):
+        try:
+            _, summary['notices'][spec[0]] = collection.collect(*spec)
+        except RuntimeError as error:
+            summary['notices'][spec[0]] = {'status':'INCOMPLETE', 'reason':str(error)}
+        print(spec[0], summary['notices'][spec[0]].get('rows', 'incomplete'), flush=True)
 
 
 def differences(live, fresh):
@@ -129,6 +165,7 @@ def collect(batch, detail_requests, live=ROOT/'data/collection'):
                 report['stop_reason'] = 'three consecutive errors'
                 break
     summary['details'] = report
+    collect_notices(fresh, summary)
     summary['requests'] = collection.calls
     write(fresh/'summary.json', summary)
     return summary
@@ -224,6 +261,19 @@ def prepare(batch, allow_shrink=False, live_root=ROOT):
     for source, (merged, _) in diffs.items():
         write(staged/source/'catalog.json', merged)
         collected['sources'][source]['rows'] = len(merged)
+    notices = {}
+    for provider in migrate_postgres.NOTICE_PROVIDERS:
+        status = summary.get('notices', {}).get(provider, {}).get('status')
+        old = load(live/provider/'catalog.json')
+        new = load(fresh/provider/'catalog.json') if status == 'COMPLETE' else []
+        # An empty answer for a list that had notices is treated as a source problem.
+        if status != 'COMPLETE' or (old and not new):
+            notices[provider] = {'skipped':'not collected' if status != 'COMPLETE' else 'empty list'}
+            continue
+        merged, change = merge_notices(provider, old, new)
+        write(staged/provider/'catalog.json', merged)
+        collected['sources'].setdefault(provider, {})['rows'] = len(merged)
+        notices[provider] = {kind:len(ids) for kind, ids in change.items()}
     write(staged/'summary.json', collected)
     # A gov24 program is observed anew when any of its three records changed.
     touched = {source:change['added'] | change['changed'] for source, (_, change) in diffs.items()}
@@ -271,7 +321,8 @@ def prepare(batch, allow_shrink=False, live_root=ROOT):
               'records':{'before':len(before), 'after':len(after), 'added':len(after.keys()-before.keys()),
                          'changed':sum(after[i] != before[i] for i in before.keys() & after.keys()),
                          'removed':len(before.keys()-after.keys())},
-              'missing_records':missing, 'stale_details':stale, 'returned_versions':len(returned)}
+              'missing_records':missing, 'stale_details':stale, 'returned_versions':len(returned),
+              'notices':notices}
     write(base/'report.json', report)
     return report
 
@@ -334,14 +385,17 @@ def apply(batch, rehearse=None, confirm=False, live_root=ROOT):
     paths = (base/'root/data/knowledge/knowledge.sqlite', base/'root/data/normalized/catalog.sqlite')
     changes = [(module, name, path) for module in (sync_postgres, migrate_postgres)
                for name, path in zip(('KNOWLEDGE', 'CATALOG'), paths)]
+    changes.append((migrate_postgres, 'HOUSING', base/'root/data/collection'))
     moved = []
     with patched(*changes), connect(database=rehearse) as db, \
             contextlib.closing(migrate_postgres.source_db(paths[0])) as kb, \
             contextlib.closing(migrate_postgres.source_db(paths[1])) as cat:
         rows = sync_postgres.pending(db, kb)
         known = {x[0] for x in db.execute('SELECT old_rec_id FROM bene_fit.src_record WHERE old_rec_id IS NOT NULL')}
+        notices = sync_postgres.notice_pending(db)
         result = {'database':db.info.dbname, 'new_programs':len({r[1] for r in rows} - known),
                   'new_versions':len(rows), 'missing_programs':len(report['missing_records']),
+                  'new_notices':sum(n[3] for n in notices), 'changed_notices':sum(not n[3] for n in notices),
                   'applied':False}
         if not (rehearse or confirm):
             return result
@@ -350,7 +404,7 @@ def apply(batch, rehearse=None, confirm=False, live_root=ROOT):
             # Both handles are closed before the files are renamed.
         try:
             with db.transaction(force_rollback=bool(rehearse)):
-                checked = sync_postgres.apply(db, kb, cat, rows, allow_new=True)
+                checked = sync_postgres.apply(db, kb, cat, rows, allow_new=True, notices=notices)
                 mark_presence(db, report['missing_records'])
                 result['verified'] = checked['status']
                 result['counts'] = checked['counts']

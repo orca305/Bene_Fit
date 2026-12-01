@@ -60,7 +60,7 @@ footer.container{padding-top:24px;padding-bottom:32px}
 .card-tags{display:flex;flex-wrap:wrap;gap:6px}
 .card-tag{font-size:13px;font-weight:700;border-radius:999px;padding:4px 12px;background:#fdeccd;color:#6b4300;border:1px solid #fdeccd}
 .card-tag.local{background:#fff;color:#05524b;border-color:#08756c}.card-tag.local.district{background:#08756c;color:#fff}
-.card-tag.national{background:#e0f3f0;color:#05524b;border-color:#e0f3f0}
+.card-tag.national{background:#e0f3f0;color:#05524b;border-color:#e0f3f0}.card-tag.fit{background:#fff;color:#3f4f4c;border-color:#b9c9c6;font-weight:600}.card-tag.missing{background:#fdecea;color:#8a1c12;border-color:#f3c4bf}.note.warning{background:#fdecea;color:#8a1c12}.warning-text{color:#8a1c12;font-weight:700}
 .card-proof h4{font-size:14px;margin:12px 0 4px}.card-proof p{display:block;overflow:visible;overflow-wrap:anywhere}.card-proof blockquote{margin:6px 0;font-size:14px}
 .more-button,.hidden-button{width:100%;min-height:52px;border-radius:999px;background:#fff;color:#05524b;border:1px solid #a9d3cd}
 .more-button:hover,.hidden-button:hover{background:#e0f3f0}

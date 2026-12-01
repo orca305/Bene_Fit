@@ -15,6 +15,7 @@ from psycopg import sql
 from psycopg.types.json import Jsonb
 from check_apis import settings
 from build_knowledge import chunks_for
+import migrate_postgres
 from migrate_postgres import CATALOG, KNOWLEDGE, source_db, uid, packed, digest, verify
 from pg_db import connect
 
@@ -39,7 +40,39 @@ def pending(db, kb):
     return result
 
 
-def apply(db, kb, cat, rows, allow_new=False):
+def notice_pending(db):
+    """Notices whose collected rows differ from the newest stored snapshot: (provider, id, rows, new)."""
+    result=[]
+    for provider in migrate_postgres.NOTICE_PROVIDERS:
+        stored={ext:payload['rows'] for ext,payload in migrate_postgres.latest_notices(db,provider)}
+        groups=migrate_postgres.notice_groups(provider,migrate_postgres.collected_notices(provider))
+        for key,group in groups.items():
+            if key not in stored or Counter(map(packed,group))!=Counter(map(packed,stored[key])):
+                result.append((provider,key,group,key not in stored))
+    return result
+
+
+def add_notices(db, notices, secrets):
+    """Append one snapshot per new or changed notice. Mapping to a program stays a manual review."""
+    counts=Counter(notice[0] for notice in notices)
+    # The database clock orders snapshots; the host clock may differ from the container.
+    now=db.execute('SELECT clock_timestamp()').fetchone()[0]
+    # A notice may go back and forth, so each application gets its own run and snapshot identifiers.
+    batch=digest(packed([now.isoformat(),sorted([provider,key,digest(packed(group))] for provider,key,group,_ in notices)]))
+    for provider,key,group,_ in notices:
+        payload={'rows':group,'source':provider,'mapping_status':'unreviewed'}
+        if any(secret in packed(payload) for secret in secrets):
+            raise ValueError('Credential found in public snapshot')
+        run=uid('run','pg-notice:'+provider+':'+batch)
+        insert(db,'ingest_run','id,src_cd,ds_nm,start_dttm,end_dttm,stat_cd,fetch_cnt,total_cnt',
+               (run,provider,'incremental-notice-sync',now,now,'complete',counts[provider],counts[provider]))
+        record=uid('notice',provider+':'+key)
+        insert(db,'src_record','id,src_cd,ext_id,type_cd',(record,provider,key,'notice'))
+        insert(db,'src_snapshot','id,src_record_id,run_id,cont_hash,raw_json,fetch_dttm',
+               (uid('notice-snapshot',provider+':'+key+':'+batch),record,run,digest(packed(payload)),payload,now))
+
+
+def apply(db, kb, cat, rows, allow_new=False, notices=()):
     if not db.execute('SELECT pg_try_advisory_lock(661127,1)').fetchone()[0]:
         raise RuntimeError('Another embedding/snapshot writer is active')
     db.execute('LOCK TABLE bene_fit.benefit_ver IN SHARE ROW EXCLUSIVE MODE')
@@ -112,6 +145,7 @@ def apply(db, kb, cat, rows, allow_new=False):
                            (uid('condition',cid),uid('rules',group),chunk,start,end,text[start:end]))
     if kb is not None:
         reactivate(db,returned(db,kb))
+    add_notices(db,notices,secrets)
     return verify(db)
 
 
@@ -139,10 +173,11 @@ def main():
     args=parser.parse_args()
     with connect() as db, closing(source_db(KNOWLEDGE)) as kb, closing(source_db(CATALOG)) as cat:
         rows=pending(db,kb)
-        print(json.dumps({'pending_versions':len(rows),'apply':args.apply}),flush=True)
+        notices=notice_pending(db)
+        print(json.dumps({'pending_versions':len(rows),'pending_notices':len(notices),'apply':args.apply}),flush=True)
         if args.apply:
             with db.transaction():
-                report=apply(db,kb,cat,rows) if rows else verify(db)
+                report=apply(db,kb,cat,rows,notices=notices) if rows or notices else verify(db)
             print(json.dumps(report,ensure_ascii=False,default=str))
 
 

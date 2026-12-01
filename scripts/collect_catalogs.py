@@ -141,6 +141,20 @@ def program_specs():
          {},"WELFARE_LOCAL_SERVICE_KEY","pageNo","numOfRows","serviceKey")]
 
 
+def notice_specs(scope):
+    """Housing notice lists; LH takes a posting date range, kept in the scope so a run can resume."""
+    return [
+        ("myhome","1613000/HWSPR02/rsdtRcritNtcList",
+         {},"MYHOME_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
+        ("lh-notice","B552555/lhLeaseNoticeInfo1/lhLeaseNoticeInfo1",
+         {"UPP_AIS_TP_CD":"06","PAN_NT_ST_DT":scope["start"],"CLSG_DT":scope["end"]},
+         "LH_NOTICE_SERVICE_KEY","PAGE","PG_SZ","ServiceKey")]
+
+
+def year_scope(today):
+    return {"start":(today-dt.timedelta(days=365)).strftime("%Y.%m.%d"), "end":today.strftime("%Y.%m.%d")}
+
+
 def details(catalogs):
     output = {}
     for source, base, operation, key, fields in (
@@ -199,17 +213,9 @@ def main():
     if scope_path.exists():
         scope = json.loads(scope_path.read_text(encoding="utf-8"))
     else:
-        scope = {"start":(today-dt.timedelta(days=365)).strftime("%Y.%m.%d"),
-                 "end":today.strftime("%Y.%m.%d"),
-                 "created_at":dt.datetime.now(dt.timezone.utc).isoformat()}
+        scope = year_scope(today) | {"created_at":dt.datetime.now(dt.timezone.utc).isoformat()}
         save(scope_path, scope)
-    specs = program_specs()
-    specs.extend([
-        ("myhome","1613000/HWSPR02/rsdtRcritNtcList",
-         {},"MYHOME_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
-        ("lh-notice","B552555/lhLeaseNoticeInfo1/lhLeaseNoticeInfo1",
-         {"UPP_AIS_TP_CD":"06","PAN_NT_ST_DT":scope["start"],"CLSG_DT":scope["end"]},
-         "LH_NOTICE_SERVICE_KEY","PAGE","PG_SZ","ServiceKey")])
+    specs = program_specs() + notice_specs(scope)
     catalogs, summary = {}, {"scope":scope,"sources":{}}
     for spec in specs:
         source = spec[0]

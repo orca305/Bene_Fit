@@ -189,32 +189,164 @@ function ageWindow(row) {
  const stages=String(f.life_stage||"").split(",").map(x=>x.trim()).filter(Boolean);
  return stages.length && stages.every(x=>Object.hasOwn(STAGE_AGES,x) && STAGE_AGES[x][0]<=high && STAGE_AGES[x][1]>=low)?window:null;
 }
+// A title that names exactly one age group is a second signal of its own. It counts only when the source
+// code, life stage or wording agrees, and never when the title or rules reach other people.
+const TITLE_GROUPS = [
+ // usual: ages the group always covers, so a narrow source value cannot shut out typical members.
+ {words:/청년/,stages:["청년","청소년"],ages:[15,45],usual:[19,34],fits:(low,high)=>high<=49},
+ {words:/노인|어르신|경로/,stages:["노년"],ages:[55,120],usual:[65,120],fits:low=>low>=55},
+ {words:/초등학생|중학생|고등학생|중\s?[·ㆍ]?\s?고등?학생|초\s?[·ㆍ]?\s?중\s?[·ㆍ]?\s?고|중고생/,stages:["아동","청소년"],ages:[6,24],usual:[7,19],fits:(low,high)=>high<=24,school:true,young:true},
+ {words:/영유아|어린이|아동|유아/,stages:["영유아","아동"],ages:[0,19],usual:[0,17],fits:(low,high)=>high<=19,young:true}
+];
+const TITLE_MIXED_PATTERN = /부모|가정|가구|보호자|가족|세대|장애|자녀|부부|신혼|한부모|중장년|신중년|전\s?연령|누구|임산|출산|성인|대학|농가|기업|사업주|일자리|고용|단체|법인|민간/;
+const REACHES_OTHERS_PATTERN = /중장년|신중년|전\s?연령|(?:연령|나이)\s?(?:제한\s?(?:없|무)|무관)|초로기|장기\s?요양|노인성\s?질|누구나|사업주|(?:참여|지원)\s?기업|봉양|부양|모시|효도|효행/;
+const OR_DISABLED_PATTERN = /(?:또는|및|이거나|혹은)\s?(?:등록\s?)?장애인|장애인\s?(?:및|또는|이거나)/;
+// Programs for children are often applied for, and received, by the adults who raise them.
+const RAISERS_PATTERN = /부모|보호자|가정|가구|세대주|양육자/;
+const RAISER_NAME_PATTERN = /보육|양육|수당|필요\s?경비|학부모|입학|급식|교복|[둘셋]째|다자녀/;
+function titleWindow(row) {
+ const f=row.fields || {}, name=String(f.name||""), named=TITLE_GROUPS.filter(group=>group.words.test(name));
+ if(named.length!==1 || TITLE_MIXED_PATTERN.test(name) || FEE_PATTERN.test(name)) return null;
+ const group=named[0], text=[f.name,f.summary,f.target,f.criteria].filter(Boolean).join(" ");
+ if(REACHES_OTHERS_PATTERN.test(text) || OR_DISABLED_PATTERN.test(text) || group.young && RAISERS_PATTERN.test(text)) return null;
+ const found=[], codes=row.source_condition_codes || {};
+ const known=value=>value!==null && value!==undefined && value!=="" && Number.isFinite(Number(value));
+ if(known(codes.JA0110) && known(codes.JA0111)) {
+  const low=Number(codes.JA0110), high=Number(codes.JA0111);
+  if(!(low===0 && high>=120) && group.fits(low,high)) found.push([low,high]);
+ }
+ const stated=textAgeWindow(text);
+ if(stated && group.fits(...stated)) found.push(stated);
+ const stages=String(f.life_stage||"").split(",").map(x=>x.trim()).filter(Boolean);
+ if(stages.length && stages.every(x=>group.stages.includes(x))) found.push(group.ages);
+ // School stages are specific enough when the eligibility wording repeats them.
+ if(group.school && !found.length && /초등|중학|고등|고교|학년/.test([f.target,f.criteria].filter(Boolean).join(" "))) found.push(group.ages);
+ if(!found.length) return null;
+ // The widest agreeing range, stretched for programs that add military service years.
+ found.push(group.usual);
+ const low=Math.min(...found.map(x=>x[0])), high=Math.max(...found.map(x=>x[1]));
+ return [low,MILITARY_PATTERN.test(text+" "+(f.benefit||""))?Math.min(high+6,120):high];
+}
+// An adult searching for themselves may be the one raising the child, so childcare money stays for them.
+function personWindow(row, age, role) {
+ const stated=ageWindow(row);
+ if(stated) return stated;
+ const name=String((row.fields||{}).name||"");
+ const raising=role!=="parent" && role!=="child" && age>=19 && age<60 && RAISER_NAME_PATTERN.test(name) &&
+   TITLE_GROUPS.some(group=>group.young && group.words.test(name));
+ return raising?null:titleWindow(row);
+}
+// Someone far from the group a title names needs no stated limit, unless the title or rules name
+// anyone else who could receive it.
+const FAR_GROUPS = [
+ {words:/청년/,label:"청년",far:age=>age>=60 || age<14,
+  others:/중장년|신중년|노인|어르신|아동|청소년|영유아|자녀|누구|전\s?연령|부모|가족|사업주|기업|단체|법인/},
+ {words:/영유아|어린이|아동|유아|초등학생|중학생|고등학생|중고생/,label:"아동·학생",far:age=>age>=60,
+  others:/노인|어르신|장애인|성인|누구|전\s?연령|조손|조부모|위탁|손자|손녀|종사자|교사|단체|법인/},
+ {words:/노인|어르신|경로당/,label:"노년",far:age=>age<50,
+  others:/청년|청소년|아동|장애|가족|보호자|자녀|부양|봉양|모시|효도|효행|손자|손녀|중장년|신중년|초로기|누구|전\s?연령|사업주|기업|단체|법인|종사자|보호사|돌봄\s?인력|장기\s?요양/}
+];
+// School money whose rules name only school pupils, seen from a search for someone 60 or older.
+const SCHOOL_MONEY_PATTERN = /장학|입학|학자금|학비|교복|수업료|교육비/;
+const PUPIL_PATTERN = /초등|중학|고등학|고교|중\s?[·ㆍ・,]\s?고|초\s?[·ㆍ・,]\s?중|초중고|중고생/;
+const BEYOND_PUPIL_PATTERN = /대학|졸업|성인|평생|누구|검정|만학|학교\s?밖|노인|어르신|시민|주민(?!\s?등록)|본인|조손|조부모|위탁|손자|손녀/;
+function pupilsOnly(row) {
+ const f=row.fields || {}, name=String(f.name||""), rules=[f.target,f.criteria].filter(Boolean).join(" ");
+ return SCHOOL_MONEY_PATTERN.test(name) && PUPIL_PATTERN.test(rules) && !BEYOND_PUPIL_PATTERN.test(name+" "+rules);
+}
+function farGroup(row, age) {
+ const f=row.fields || {}, name=String(f.name||""), named=FAR_GROUPS.filter(group=>group.words.test(name));
+ if(!named.length && age>=60 && pupilsOnly(row)) return "아동·학생";
+ if(named.length!==1 || !named[0].far(age) || FEE_PATTERN.test(name)) return null;
+ return named[0].others.test([name,f.target,f.criteria].filter(Boolean).join(" "))?null:named[0].label;
+}
 // One year of slack covers the different ways programs count age.
-function ageOutside(row, age) {
+function ageOutside(row, age, role) {
  if(!Number.isInteger(age)) return false;
- const window=ageWindow(row);
- return !!window && (age<window[0]-1 || age>window[1]+1);
+ const window=personWindow(row,age,role);
+ return window?age<window[0]-1 || age>window[1]+1:!!farGroup(row,age);
 }
-function ageNote(row, age) {
- if(!ageOutside(row,age)) return null;
- const [low,high]=ageWindow(row);
- return "나이 조건이 다른 안내 · 만 "+(low===0?high+"세 이하":high===120?low+"세 이상":low+"~"+high+"세");
+function ageNote(row, age, role) {
+ if(!ageOutside(row,age,role)) return null;
+ const window=personWindow(row,age,role);
+ if(!window) return "나이 조건이 다른 안내 · "+farGroup(row,age)+" 대상";
+ const [low,high]=window;
+ return "나이 조건이 다른 안내 · 만 "+(low===0?high+"세 이하":high>=120?low+"세 이상":low+"~"+high+"세");
 }
-// Why a candidate leaves the default list: "region", "age" or null. Only the person's own answers are used.
+// A school stage the title names, compared with the learner's stage. Titles about moving between
+// stages, adults or people outside school are never judged.
+const SCHOOL_STAGES = {
+ preschool:/영유아|유아|어린이집|유치원|누리\s?과정/,
+ primary:/초등|초\s?[·ㆍ・,]\s?중|초중고/,
+ secondary:/중학|고등학생|고등학교|고교|중\s?[·ㆍ・,]\s?고|중\s?고등|중고생|초중고|초\s?[·ㆍ・,]\s?중/,
+ university:/대학/
+};
+// Short lists such as "초·중·고" or "고·대학생" name several stages at once.
+const STAGE_LIST = /(?:(?:초등?|중|고등?|대)\s?[·ㆍ・,\/∙•‧･․ᆞ.]\s?)+(?:초등?|중|고등?|대)(?!형|규모|기|견|소)/g;
+const STAGE_LETTERS = {primary:/초/,secondary:/중|고/,university:/대/};
+function namedStages(name) {
+ const listed=(name.match(STAGE_LIST)||[]).join(" ");
+ return Object.keys(SCHOOL_STAGES).filter(key=>SCHOOL_STAGES[key].test(name) || Boolean(STAGE_LETTERS[key]?.test(listed)));
+}
+const STAGE_OPEN_PATTERN = /임산부|임신|출산|신입생|입학|진학|졸업|예정|학교\s?밖|검정|평생|성인|누구|학부모|교사|교직원|시설|환경|(?:노인|시민|주부|여성|농업|농민|귀농|마을|행복|문화)\s?대학/;
+function stageOutside(row, stage) {
+ if(!["preschool","primary","secondary","university","adult"].includes(stage)) return false;
+ const name=String((row.fields||{}).name||"");
+ if(STAGE_OPEN_PATTERN.test(name)) return false;
+ const named=namedStages(name);
+ if(stage==="adult") return named.length>0 && !named.includes("university");
+ return named.length>0 && !named.includes(stage);
+}
+// Answers that only change the order. [answer, words in the title that fit, words that fit poorly, card label]
+const SITUATIONS = {
+ tenure:{
+  monthly:[/월세|월\s?임대료|임차료|주거급여/,/자가|전세/,"월세 관련"],
+  jeonse:[/전세|전월세|보증금/,/월세|자가/,"전세 관련"],
+  own:[/집수리|주택\s?개량|주택\s?개보수|수선|리모델링|노후\s?주택|슬레이트/,/월세|전세|임차/,"자가 주택 관련"],
+  temporary:[/긴급\s?(?:주거|복지)|임시\s?(?:주거|거처)|쪽방|고시원|비주택|노숙|주거\s?취약/,/자가/,"임시 거처 관련"]},
+ workState:{
+  employed:[/재직|근로자|직장인|근속/,/미취업|실업|구직|취업\s?준비|소상공인|자영업/,"재직자 관련"],
+  seeking:[/미취업|실업|구직|취업\s?준비/,/재직|근속|소상공인|자영업/,"구직 관련"],
+  self_employed:[/소상공인|자영업|사업자|점포/,/재직|근속|미취업/,"자영업 관련"],
+  student:[/대학생|재학생|인턴|현장\s?실습/,/재직|근속/,"학생 관련"]},
+ educationStage:{
+  preschool:[SCHOOL_STAGES.preschool,null,"취학 전 관련"],
+  primary:[SCHOOL_STAGES.primary,null,"초등학생 관련"],
+  secondary:[SCHOOL_STAGES.secondary,null,"중·고등학생 관련"],
+  university:[SCHOOL_STAGES.university,null,"대학생 관련"],
+  adult:[/평생|성인|문해|학습\s?계좌/,null,"성인 학습 관련"]},
+ cohabitation:{
+  alone:[/독거|홀로|홀몸|1인\s?가구/,/부부/,"혼자 사는 분 관련"],
+  spouse:[/부부/,/독거|홀로|홀몸|1인\s?가구/,"부부 관련"],
+  children:[null,/독거|홀로|홀몸|1인\s?가구/,null]}
+};
+const SITUATION_WEIGHT = 1.5;
+function situationFit(row, input={}) {
+ const name=String((row.fields||{}).name||""),stages=namedStages(name);let score=0,label=null;
+ for(const [field,answers] of Object.entries(SITUATIONS)) {
+  if(!Object.hasOwn(answers,input[field])) continue;
+  const [good,poor,text]=answers[input[field]];
+  if(field==="educationStage"?stages.includes(input[field]) || input[field]==="adult" && good.test(name):good && good.test(name)) {score+=SITUATION_WEIGHT;label=label||text;}
+  else if(poor && poor.test(name)) score-=SITUATION_WEIGHT;
+ }
+ return {score,label};
+}
+// Why a candidate leaves the default list: "region", "age", "stage" or null. Only the person's own answers are used.
 function excludedBy(row, input={}) {
  if(regionStatus(row,input.region,input.district)==="other") return "region";
- return ageOutside(row,input.age)?"age":null;
+ if(ageOutside(row,input.age,input.role)) return "age";
+ return stageOutside(row,input.educationStage)?"stage":null;
 }
 function splitByFit(matches, input) {
  const shown=[],hidden=[],counts={region:0,age:0};
  for(const item of matches) {
   const reason=excludedBy(item.row,input);
-  if(reason) {counts[reason]++;hidden.push(item);} else shown.push(item);
+  if(reason) {counts[reason]=(counts[reason]||0)+1;hidden.push(item);} else shown.push(item);
  }
  return {shown,hidden,counts};
 }
 function hiddenLabel(counts) {
- return [counts.region&&"다른 지역 "+counts.region+"건",counts.age&&"나이 조건 "+counts.age+"건"].filter(Boolean).join(", ");
+ return [counts.region&&"다른 지역 "+counts.region+"건",counts.age&&"나이 조건 "+counts.age+"건",counts.stage&&"교육 단계 "+counts.stage+"건"].filter(Boolean).join(", ");
 }
 // Stricter than ranking: the field must appear in the program name itself.
 function namedForTopics(row, interests) {
@@ -394,5 +526,5 @@ function initializeRecommendations() {
 }
 if(typeof module!=="undefined" && module.exports) module.exports={cleanProfile,rankCandidate,recommend,hasProfile,searchCandidates,
  REGIONS,normalizeRegion,recordRegion,regionStatus,regionNote,namedForTopics,
- textAgeWindow,ageWindow,ageOutside,ageNote,excludedBy,splitByFit,hiddenLabel,DISTRICTS,recordDistrict};
+ textAgeWindow,ageWindow,titleWindow,stageOutside,situationFit,ageOutside,ageNote,excludedBy,splitByFit,hiddenLabel,DISTRICTS,recordDistrict};
 if(typeof document!=="undefined") {initializeProfile();initializeRecommendations();}

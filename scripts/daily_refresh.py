@@ -16,6 +16,7 @@ import traceback
 
 import refresh_data as refresh
 from check_apis import redact, settings
+from notify import notify
 from pg_db import connect, wait_for_database
 
 DETAIL_REQUESTS = 80
@@ -94,6 +95,18 @@ def tidy(now=None):
     return removed
 
 
+def last_success():
+    """When the sources were last brought up to date; a plan-only run does not count."""
+    try:
+        previous = json.loads(paths()[1].read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return None
+    if previous.get('last_success_at'):
+        return previous['last_success_at']
+    done = previous.get('status') == 'success' and not previous.get('plan_only')
+    return previous.get('finished_at') if done else None
+
+
 def save_status(value):
     target = paths()[1]
     temp = target.with_suffix('.tmp')
@@ -114,16 +127,22 @@ def steps(result, batch, plan_only):
     if incomplete or len(summary['sources']) != len(refresh.KEYS):
         raise RuntimeError('Collection incomplete: ' + ', '.join(incomplete or ['sources missing']))
     result['details'] = summary.get('details')
+    result['notice_problems'] = sorted(name for name, source in summary.get('notices', {}).items()
+                                       if source.get('status') != 'COMPLETE')
     at('prepare')
     report = refresh.prepare(batch)
     result['records'] = report['records']
+    result['notice_problems'] = sorted(set(result['notice_problems']) |
+        {name for name, change in report.get('notices', {}).items() if 'skipped' in change})
     at('plan')
     plan = refresh.apply(batch)
-    result['plan'] = {k:plan[k] for k in ('new_programs', 'new_versions', 'missing_programs')}
+    result['plan'] = {k:plan.get(k, 0) for k in
+                      ('new_programs', 'new_versions', 'missing_programs', 'new_notices', 'changed_notices')}
     if plan_only:
         result['outcome'] = 'planned'
         return
-    changed = bool(plan['new_versions']) or set(report['missing_records']) != missing_now()
+    changed = bool(plan['new_versions'] or result['plan']['new_notices'] or result['plan']['changed_notices']) \
+        or set(report['missing_records']) != missing_now()
     if changed:
         at('apply')
         applied = refresh.apply(batch, confirm=True)
@@ -148,7 +167,8 @@ def run(plan_only=False, batch=None):
         logs = paths()[2]
         logs.mkdir(parents=True, exist_ok=True)
         result = {'batch':batch, 'plan_only':plan_only, 'status':'running',
-                  'started_at':dt.datetime.now().astimezone().isoformat(timespec='seconds')}
+                  'started_at':dt.datetime.now().astimezone().isoformat(timespec='seconds'),
+                  'last_success_at':last_success()}
         # A scheduled run has no console, so everything libraries print also goes to the log.
         with (logs/f'{batch}.log').open('w', encoding='utf-8') as log, contextlib.redirect_stdout(log), \
                 contextlib.redirect_stderr(log):
@@ -162,6 +182,15 @@ def run(plan_only=False, batch=None):
                 print(redact(traceback.format_exc(), config), flush=True)
             finally:
                 result['finished_at'] = dt.datetime.now().astimezone().isoformat(timespec='seconds')
+                if result['status'] == 'success' and not plan_only:
+                    result['last_success_at'] = result['finished_at']
+                # Someone running a plan by hand sees the result; an unattended failure needs a notice.
+                if result['status'] == 'failed' and not plan_only:
+                    result['notified'] = notify('Bene_Fit 자료 갱신 실패',
+                        f"{result.get('step', 'start')} 단계에서 멈췄어요. data/refresh/logs/{batch}.log를 확인해 주세요.")
+                elif result.get('notice_problems') and not plan_only:
+                    result['notified'] = notify('Bene_Fit 주택 공고 갱신 실패',
+                        f"제도 자료는 갱신했어요. 공고 목록을 확인해 주세요: {', '.join(result['notice_problems'])}")
                 save_status(result)
     return result
 

@@ -19,4 +19,18 @@ async function refreshEmbeddingProgress() {
  } catch {text("embedding-state","진행 정보를 읽지 못했습니다. 5초 후 다시 확인합니다.");}
  setTimeout(refreshEmbeddingProgress,5000);
 }
+async function showRefreshStatus() {
+ const state=document.getElementById("refresh-state"),detail=document.getElementById("refresh-detail");if(!state)return;
+ const when=value=>value?new Date(value).toLocaleString("ko-KR"):"기록 없음";
+ try {
+  const response=await fetch("/api/refresh-status",{cache:"no-store",credentials:"omit"});
+  if(!response.ok)throw new Error("status");
+  const s=await response.json();
+  if(!s.known) {state.textContent="자동 갱신 기록이 아직 없어요.";return;}
+  state.textContent=s.status==="failed"?"마지막 갱신이 "+s.step+" 단계에서 실패했어요.":s.status==="running"?"갱신 중 · "+(s.step||"준비"):s.stale?"이틀 넘게 갱신에 성공하지 못했어요.":"정상 · "+({applied:"바뀐 자료를 반영했어요",unchanged:"바뀐 자료가 없었어요",planned:"반영 없이 확인만 했어요"}[s.outcome]||"완료");
+  state.className=s.status==="failed" || s.stale?"warning-text":"";
+  detail.textContent="마지막 성공: "+when(s.last_success_at)+(s.missing?" · 원본에서 확인되지 않는 제도 "+s.missing+"건":"");
+ } catch {state.textContent="갱신 기록을 읽지 못했어요.";}
+}
+showRefreshStatus();
 refreshEmbeddingProgress();

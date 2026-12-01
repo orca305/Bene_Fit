@@ -8,7 +8,7 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 from pg_db import ROOT, connect
-from pg_catalog import records, coverage, org_regions, AFFILIATED_TYPES
+from pg_catalog import records, coverage, org_regions, missing_ids, AFFILIATED_TYPES
 from profile_ui import REGIONS
 from serve_catalog import Handler
 
@@ -34,6 +34,7 @@ def main():
     with connect() as db:
         migrated={row['id']:row for row in records(db)}
         assert migrated==original
+        gone=missing_ids(db)
     state=coverage()
     assert 0<=state['indexed_chunks']<=state['eligible_chunks']
     server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
@@ -55,6 +56,7 @@ def main():
                 'fields':{k:v for k,v in row['fields'].items() if k in fields},
                 'source_condition_codes':{k:v for k,v in row.get('source_condition_codes',{}).items() if k in ('JA0110','JA0111')}})
         owners={row['id']:{k:row.pop(k) for k in ('org_type','org_region','org_places')} for row in actual if 'org_type' in row}
+        assert {row['id'] for row in actual if row.pop('source_missing',False)}==gone
         assert actual==expected
         assert owners
         for rid,owner in owners.items():
@@ -63,6 +65,10 @@ def main():
         rid=sorted(original)[0]
         assert get('/benefit?'+urlencode({'id':rid}))[0]==200
         assert get('/benefit?id=missing')[0]==404
+        if gone:
+            assert '원본 목록에서 확인되지 않은' in get('/benefit?'+urlencode({'id':sorted(gone)[0]}))[1]
+        status,payload=get('/api/refresh-status');assert status==200
+        assert not set(json.loads(payload))&{'error','backup','batch'}
         assert get('/.env.postgres')[0]==404
         semantic_status,semantic_payload=get('/api/semantic?purpose=birth')
         assert semantic_status==(200 if state['active'] else 503),(semantic_status,semantic_payload[:250])

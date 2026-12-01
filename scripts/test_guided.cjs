@@ -251,6 +251,83 @@ async function main() {
   assert.equal(conditions(people[0].answers).find(c=>c.key==="age")?.text,"만 7세");
   assert.ok(!conditions({role:"child"}).some(c=>c.key==="age"));
  }
+ {
+  // A title naming one age group, agreeing with the source, excludes people far outside it.
+  const gov=(name,codes,target="")=>({id:name,source:"gov24",fields:{name,target},source_condition_codes:codes?{JA0110:codes[0],JA0111:codes[1]}:{}});
+  const welfare=(name,life_stage,target="")=>({id:name,source:"welfare-local",fields:{name,life_stage,target}});
+  const youth=gov("청년 주택임차보증금 이자지원",[19,39],"무주택 세대주");
+  assert.deepEqual(match.titleWindow(youth),[19,39]);
+  assert.deepEqual([18,40,41,58].map(age=>match.ageOutside(youth,age)),[false,false,true,true]);
+  assert.equal(match.ageNote(youth,58),"나이 조건이 다른 안내 · 만 19~39세");
+  assert.deepEqual(match.titleWindow(gov("청년창업사관학교",null,"39세 이하인 자")),[0,39]);
+  assert.deepEqual(match.titleWindow(gov("청년 창업",[19,39],"제대군인은 병역 기간 인정")),[19,45]);
+  // A narrow source value never shuts out the group's usual ages.
+  assert.deepEqual(match.titleWindow(gov("자립준비청년 정착금",[18,18])),[18,34]);
+  assert.deepEqual(match.titleWindow(gov("입양아동 수당",[18,18])),[0,18]);
+  assert.deepEqual(match.titleWindow(welfare("초등학생 구강건강 진료지원","아동")),[6,24]);
+  assert.deepEqual(match.titleWindow(gov("우수고등학생 해외유학 장학금",[0,120],"고교 2, 3학년 재학생")),[6,24]);
+  assert.equal(match.ageOutside(welfare("노인 목욕비 지원","노년"),30),true);
+  // Childcare money stays for an adult searching for themselves, not for a search about their parent.
+  const care=welfare("영유아 보육료 지원","영유아"),school=welfare("초등학생 구강건강 진료지원","아동");
+  assert.deepEqual(["self",undefined,"parent","child"].map(role=>match.ageOutside(care,35,role)),[false,false,true,true]);
+  assert.equal(match.ageOutside(care,72,"self"),true);
+  assert.equal(match.ageOutside(school,35,"self"),true);
+  assert.equal(match.excludedBy(care,{role:"parent",age:72}),"age");
+  assert.equal(match.excludedBy(care,{role:"self",age:35}),null);
+  // Far from the named group no stated limit is needed, unless someone else is named too.
+  const walker=welfare("노인 보행기 지원",""),entry=welfare("초등학생 입학 지원","","초등학생 자녀 가정");
+  assert.deepEqual([29,49,50,72].map(age=>match.ageOutside(walker,age,"self")),[true,true,false,false]);
+  assert.equal(match.ageNote(walker,29,"self"),"나이 조건이 다른 안내 · 노년 대상");
+  assert.deepEqual([35,59,60,72].map(age=>match.ageOutside(entry,age,"parent")),[false,false,true,true]);
+  assert.equal(match.ageNote(entry,72,"parent"),"나이 조건이 다른 안내 · 아동·학생 대상");
+  assert.deepEqual([8,14,59,72].map(age=>match.ageOutside(welfare("청년 월세 지원",""),age,"self")),[true,false,false,true]);
+  const grant=target=>welfare("인재육성 장학금","",target);
+  assert.deepEqual([59,60].map(age=>match.ageOutside(grant("관내 고등학교 2, 3학년 학생"),age,"parent")),[false,true]);
+  for(const target of ["초·중·고 및 대학생","관내 시민 또는 시민의 자녀 중 고등학생","고등학교 졸업자","성적 우수 학생"])
+   assert.equal(match.ageOutside(grant(target),72,"parent"),false,target);
+  assert.equal(match.ageOutside(grant("주민등록을 둔 고등학생"),72,"parent"),true);
+  for(const row of [welfare("초등학생 입학 지원","","조손가정 포함"),welfare("노인 부양 가족 지원",""),welfare("어르신봉양수당","","어르신을 모시는 세대주"),
+    welfare("아동·노인 급식",""),welfare("노인 돌봄 지원","","65세 이상 또는 장애인"),welfare("청년·어르신 일자리","")])
+   assert.deepEqual([29,72].map(age=>match.ageOutside(row,age,"self")),[false,false],row.fields.name+row.fields.target);
+  for(const row of [gov("노인복지 민간단체 지원",[65,120]),gov("노인 장기요양 급여",[65,120]),gov("청년 일자리 장려금",[19,34]),gov("청년·신혼부부 주거",[19,39]),gov("청년 지원",[18,120]),gov("청년 지원",null),
+   gov("청년 지원",[19,39],"중장년도 참여 가능"),gov("청년 정착",[19,39],"참여기업 모집"),welfare("어르신봉양수당","노년","어르신을 모시는 세대주"),
+   welfare("초등학생 입학 축하금","아동","학부모 신청"),welfare("아동 급식","아동","저소득 가정"),welfare("노인 지원","노년,중장년"),
+   gov("체육시설 청년 이용요금 감면",[19,39]),gov("아동·청소년 노인 지원",[0,18])])
+   assert.equal(match.titleWindow(row),null,row.fields.name+row.fields.target);
+ }
+ {
+  // Situation answers reorder results; only a clearly different school stage hides.
+  const row=name=>({id:name,source:"welfare-local",fields:{name,target:"주민"}});
+  const stage=(name,value)=>match.stageOutside(row(name),value);
+  assert.deepEqual(["primary","secondary","university"].map(value=>stage("초등학생 학습 지원",value)),[false,true,true]);
+  assert.deepEqual(["primary","secondary","university","preschool","adult"].map(value=>stage("초·중·고 교육비 지원",value)),[false,false,true,true,true]);
+  assert.deepEqual(["university","secondary","adult"].map(value=>stage("대학생 등록금 지원",value)),[false,true,false]);
+  for(const name of ["중학교 입학 준비금","고등학생 대학 진학 장학금","노인대학 운영","학교 밖 청소년 지원","장학금 지원"])
+   assert.equal(stage(name,"primary"),false,name);
+  assert.deepEqual(["secondary","university","primary"].map(value=>stage("고등·대학생 장학금",value)),[false,false,true]);
+  assert.deepEqual(["primary","secondary","university"].map(value=>stage("중,고,대학생 장학금",value)),[true,false,false]);
+  assert.equal(stage("대학 신입생 장학금","secondary"),false);
+  assert.equal(stage("중·대형 면허 교육","primary"),false);
+  assert.equal(stage("임산부 영유아 영양제 지원","secondary"),false);
+  assert.deepEqual(match.situationFit(row("고·대학생 장학금"),{educationStage:"secondary"}),{score:1.5,label:"중·고등학생 관련"});
+  assert.equal(stage("초등학생 학습 지원",undefined),false);
+  assert.equal(stage("초등학생 학습 지원","other"),false);
+  const answers={role:"self",purpose:"education",educationStage:"university"};
+  assert.equal(match.excludedBy(row("초등학생 학습 지원"),answers),"stage");
+  assert.deepEqual(cardTags(row("초등학생 학습 지원"),"hidden",answers),["다른 교육 단계 안내"]);
+  assert.equal(match.hiddenLabel({region:0,age:0,stage:2}),"교육 단계 2건");
+  assert.deepEqual(match.situationFit(row("청년 월세 지원"),{tenure:"monthly"}),{score:1.5,label:"월세 관련"});
+  assert.equal(match.situationFit(row("전세 보증금 이자"),{tenure:"monthly"}).score,-1.5);
+  assert.equal(match.situationFit(row("전월세 보증금 이자"),{tenure:"monthly"}).score,1.5);
+  assert.deepEqual(match.situationFit(row("독거노인 안부 확인"),{cohabitation:"alone"}),{score:1.5,label:"혼자 사는 분 관련"});
+  assert.equal(match.situationFit(row("독거노인 안부 확인"),{cohabitation:"children"}).score,-1.5);
+  assert.equal(match.excludedBy(row("독거노인 안부 확인"),{cohabitation:"children"}),null);
+  assert.deepEqual(match.situationFit(row("재직자 훈련"),{}),{score:0,label:null});
+  const jobs=[row("재직자 취업 훈련"),row("미취업 청년 취업 훈련")];
+  const order=value=>listResults(jobs,{role:"self",purpose:"work",workState:value},[{record_id:jobs[0].id,cosine:0.6},{record_id:jobs[1].id,cosine:0.6}]).other.map(x=>x.row.id);
+  assert.equal(order("seeking")[0],"미취업 청년 취업 훈련");
+  assert.equal(order("employed")[0],"재직자 취업 훈련");
+ }
  const family={version:1,families:[{id:"child-1",answers:{role:"child",purpose:"birth",months:6}},{id:"parent-1",answers:{role:"parent",purpose:"elder",age:72}},
   {id:"self-1",answers:{role:"self",purpose:"housing",housingNeed:"rent",tenure:"monthly"}}]};
  const envelope=await vault.encrypt(family,"Synthetic-Family-Only-2026!");

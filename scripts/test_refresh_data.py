@@ -30,6 +30,14 @@ def unit():
         try: refresh.folder(name)
         except ValueError: pass
         else: raise AssertionError(name)
+    # Notices have several rows per identifier; row numbers alone are not a change.
+    def notice(pan, row, status='공고중'):
+        return {'PAN_ID':pan, 'RNUM':row, 'ALL_CNT':'9', 'PAN_SS':status}
+    stored = [notice('a', '1'), notice('b', '2'), notice('b', '3', '접수중'), notice('c', '4')]
+    merged, change = refresh.merge_notices('lh-notice', stored,
+        [notice('d', '1'), notice('a', '7'), notice('b', '8'), notice('b', '9', '접수마감')])
+    assert change == {'added':{'d::::'}, 'changed':{'b::::'}, 'missing':{'c::::'}}, change
+    assert merged == [notice('a', '1'), notice('b', '8'), notice('b', '9', '접수마감'), notice('c', '4'), notice('d', '1')]
     try: refresh.apply('20990101-000000', rehearse='bene_fit')
     except ValueError as error: assert 'restorecheck' in str(error)
     else: raise AssertionError('Rehearsal accepted the production database')
@@ -75,7 +83,7 @@ def native(database):
     import migrate_postgres
     import sync_postgres
     from pg_db import connect
-    batches = ['20990101-000000', '20990101-000001', '20990101-000002']
+    batches = ['20990101-000000', '20990101-000001', '20990101-000002', '20990101-000003', '20990101-000004']
     for batch in batches:
         if refresh.folder(batch).exists(): raise RuntimeError(f'Remove the old test folder {batch} first')
     live_before = refresh.live_state(refresh.ROOT)
@@ -141,7 +149,7 @@ def native(database):
             current = lambda: db.execute("""SELECT fld_json->>'summary' FROM bene_fit.current_benefit_ver
                 WHERE meta_json->>'id'=%s""", (record,)).fetchone()[0]
             first = current()
-            for batch in batches[1:]:
+            for batch in batches[1:3]:
                 paths = [refresh.folder(batch)/'root/data'/x for x in ('knowledge/knowledge.sqlite', 'normalized/catalog.sqlite')]
                 changes = [(m, n, p) for m in (sync_postgres, migrate_postgres) for n, p in zip(('KNOWLEDGE', 'CATALOG'), paths)]
                 with refresh.patched(*changes), contextlib.closing(migrate_postgres.source_db(paths[0])) as kb, \
@@ -151,6 +159,51 @@ def native(database):
                 if batch == batches[1]: assert current() != first
                 else: assert pending == [] and current() == first, [p[1] for p in pending][:5]
         print('Reverted content reactivated its stored version', flush=True)
+
+        # Notices: one changes and one appears, then the changed one returns to its earlier rows.
+        first = refresh.load(refresh.ROOT/'data/collection/lh-notice/catalog.json')[0]
+        added = first | {'PAN_ID':'9999999999999999'}
+        def notice_batch(batch, source_root, change):
+            simulate(batch, source_root, lambda data: None)
+            fresh = refresh.folder(batch)/'fresh'
+            summary = refresh.load(fresh/'summary.json') | {'notices':{}}
+            for provider in migrate_postgres.NOTICE_PROVIDERS:
+                values = refresh.load(source_root/'data/collection'/provider/'catalog.json')
+                refresh.write(fresh/provider/'catalog.json', change(values) if provider == 'lh-notice' else values)
+                summary['notices'][provider] = {'status':'COMPLETE'}
+            refresh.write(fresh/'summary.json', summary)
+            return refresh.prepare(batch, live_root=source_root)['notices']['lh-notice']
+        change = notice_batch(batches[3], refresh.ROOT,
+                              lambda rows: [first | {'PAN_SS':'합성 상태'}] + rows[1:] + [added])
+        assert change == {'added':1, 'changed':1, 'missing':0}, change
+        change = notice_batch(batches[4], refresh.folder(batches[3])/'root',
+                              lambda rows: [first] + [row for row in rows[1:] if row != added])
+        assert change == {'added':0, 'changed':1, 'missing':1}, change
+        plan = refresh.apply(batches[3], rehearse=database)
+        assert (plan['new_notices'], plan['changed_notices'], plan['verified']) == (1, 1, 'passed'), plan
+        with connect(database=database) as db, db.transaction(force_rollback=True):
+            count = lambda: db.execute("""SELECT count(*) FROM bene_fit.src_snapshot s JOIN bene_fit.src_record r
+                ON r.id=s.src_record_id WHERE r.type_cd='notice'""").fetchone()[0]
+            start = count()
+            for step, batch in enumerate(batches[3:]):
+                root = refresh.folder(batch)/'root/data'
+                paths = [root/'knowledge/knowledge.sqlite', root/'normalized/catalog.sqlite']
+                changes = [(m, n, p) for m in (sync_postgres, migrate_postgres) for n, p in zip(('KNOWLEDGE', 'CATALOG'), paths)]
+                changes.append((migrate_postgres, 'HOUSING', root/'collection'))
+                with refresh.patched(*changes), contextlib.closing(migrate_postgres.source_db(paths[0])) as kb, \
+                        contextlib.closing(migrate_postgres.source_db(paths[1])) as cat:
+                    rows, notices = sync_postgres.pending(db, kb), sync_postgres.notice_pending(db)
+                    assert len(notices) == (2 if step == 0 else 1), len(notices)
+                    assert sync_postgres.apply(db, kb, cat, rows, allow_new=True, notices=notices)['status'] == 'passed'
+                    assert sync_postgres.notice_pending(db) == []
+            assert count() == start+3
+            # Going to the changed rows once more must store them again, not be skipped as already seen.
+            for batch in batches[3:]:
+                with refresh.patched((migrate_postgres, 'HOUSING', refresh.folder(batch)/'root/data/collection')):
+                    sync_postgres.add_notices(db, sync_postgres.notice_pending(db), [])
+                    assert sync_postgres.notice_pending(db) == []
+            assert count() == start+5
+        print('Notice history appended, returned content verified and rolled back', flush=True)
         assert refresh.live_state(refresh.ROOT) == live_before
     finally:
         for batch in batches:

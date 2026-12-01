@@ -13,6 +13,12 @@ def records(db, identifier=None):
         yield {**meta, 'fields':fields}
 
 
+def missing_ids(db):
+    """Programs the latest applied refresh no longer found in their source list. They stay visible."""
+    return {x[0] for x in db.execute("""SELECT old_rec_id FROM bene_fit.src_record
+        WHERE type_cd='program' AND presence_stat_cd='missing'""")}
+
+
 GOVERNMENT_TYPES = ('시군구','광역시도')
 # Bodies run by a local government. They share its organisation code in the source.
 AFFILIATED_TYPES = ('지방출자_출연기관','지방공기업')
