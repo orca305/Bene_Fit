@@ -38,6 +38,32 @@ def unit():
         [notice('d', '1'), notice('a', '7'), notice('b', '8'), notice('b', '9', '접수마감')])
     assert change == {'added':{'d::::'}, 'changed':{'b::::'}, 'missing':{'c::::'}}, change
     assert merged == [notice('a', '1'), notice('b', '8'), notice('b', '9', '접수마감'), notice('c', '4'), notice('d', '1')]
+    # Missing details are filled a share at a time; a limit stops only that source.
+    with tempfile.TemporaryDirectory() as temp:
+        live, fresh = Path(temp)/'live', Path(temp)/'fresh'
+        for source in refresh.WELFARE:
+            refresh.write(fresh/source/'catalog.json', [{'servId':source[8]+str(i)} for i in range(6)])
+        refresh.write(live/'welfare-local-detail/l0.json', {})
+        queue = refresh.backfill_queue(live, fresh, {('welfare-local', 'l1')})
+        assert queue['welfare-local'] == ['l2', 'l3', 'l4', 'l5'] and len(queue['welfare-central']) == 6
+        asked = []
+        def fetch(source, service_id):
+            asked.append(service_id)
+            refresh.collection.calls += 1
+            if service_id == 'c1':
+                refresh.write(fresh/f'{source}-detail/{service_id}.json', {'result':{'http_status':429}})
+                raise RuntimeError('HTTP_ERROR')
+            return {'result':{'status':'OK', 'response':{'_xml_tree':{'servId':'other' if service_id == 'l2' else service_id,
+                                                                  'servNm':'x'}}}}
+        saved = refresh.collection.calls, refresh.collection.BUDGET
+        with refresh.patched((refresh.details, 'fetch_detail', fetch)):
+            report = refresh.backfill_details(fresh, queue, {'welfare-central':5, 'welfare-local':3}, set())
+            skipped = refresh.backfill_details(fresh, queue, {'welfare-central':5}, {'welfare-central'})
+        refresh.collection.calls, refresh.collection.BUDGET = saved
+        assert asked == ['c0', 'c1', 'l2', 'l3', 'l4'], asked
+        assert report['welfare-central'] == {'missing':6, 'fetched':1, 'failed':1, 'stop_reason':'HTTP 429'}
+        assert report['welfare-local'] == {'missing':4, 'fetched':2, 'failed':1, 'stop_reason':None}
+        assert skipped['welfare-central']['stop_reason'] and skipped['welfare-local']['fetched'] == 0
     try: refresh.apply('20990101-000000', rehearse='bene_fit')
     except ValueError as error: assert 'restorecheck' in str(error)
     else: raise AssertionError('Rehearsal accepted the production database')

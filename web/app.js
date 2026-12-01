@@ -329,13 +329,79 @@ function situationFit(row, input={}) {
   if(field==="educationStage"?stages.includes(input[field]) || input[field]==="adult" && good.test(name):good && good.test(name)) {score+=SITUATION_WEIGHT;label=label||text;}
   else if(poor && poor.test(name)) score-=SITUATION_WEIGHT;
  }
+ for(const group of Array.isArray(input.groups)?input.groups:[]) {
+  if(Object.hasOwn(TARGET_GROUPS,group) && TARGET_GROUPS[group].words.test(name)) {score+=SITUATION_WEIGHT;label=label||TARGET_GROUPS[group].label+" 관련";}
+ }
  return {score,label};
 }
-// Why a candidate leaves the default list: "region", "age", "stage" or null. Only the person's own answers are used.
+// The same program published by more than one source: the same name (ignoring spacing, a leading place
+// name and a closing "사업") for the same area, at most once per source. Anything else stays separate.
+function programKey(row) {
+ const region=recordRegion(row);
+ // Central programs carry no region; other rows without one are never merged.
+ if(!region && row.review_group!=="national_candidate" && row.source!=="welfare-central") return null;
+ const plain=value=>String(value||"").normalize("NFKC").replace(/[^가-힣a-zA-Z0-9]/g,"").toLowerCase();
+ const district=recordDistrict(row);
+ let name=plain((row.fields||{}).name);
+ for(const place of [region,district].filter(Boolean)) {
+  const found=[plain(place),plain(place.replace(/(특별자치도|특별자치시|통합특별시|특별시|광역시|시|군|구|도)$/,""))]
+    .find(word=>word.length>=2 && name.startsWith(word) && name.length-word.length>=4);
+  if(found) name=name.slice(found.length);
+ }
+ name=name.replace(/(?<=.{4,})사업$/,"");
+ return name?[name,region||"전국",district||""].join("|"):null;
+}
+const TWIN_CACHE=new WeakMap();
+// id -> the other sources' records of the same program.
+function programTwins(rows) {
+ if(TWIN_CACHE.has(rows)) return TWIN_CACHE.get(rows);
+ const groups=new Map(),twins=new Map();
+ for(const row of rows) {
+  const key=programKey(row);
+  if(key) {if(!groups.has(key)) groups.set(key,[]);groups.get(key).push(row);}
+ }
+ for(const group of groups.values()) {
+  if(group.length<2 || new Set(group.map(row=>row.source)).size!==group.length) continue;
+  for(const row of group) twins.set(row.id,group.filter(other=>other!==row));
+ }
+ TWIN_CACHE.set(rows,twins);return twins;
+}
+// Programs reserved for one kind of person. Only a title naming exactly one of these, with no sign that
+// others may receive it, is hidden from someone who said they are not that person.
+const TARGET_GROUPS = {
+ disabled:{words:/장애(?!물)|농아|휠체어/,label:"장애인"},
+ single_parent:{words:/한부모|미혼모|미혼부|모자가족|부자가족/,label:"한부모"},
+ multicultural:{words:/다문화|결혼\s?이민/,label:"다문화가족"},
+ veteran:{words:/보훈|유공자|참전|고엽제|상이군경|제대\s?군인/,label:"국가보훈·유족"},
+ defector:{words:/북한\s?이탈|새터민|탈북/,label:"북한이탈주민"},
+ farmer:{words:/농업인|어업인|임업인|농어업인|농어가|농가|어가|해녀/,label:"농어업인"}
+};
+// Services around the group rather than for its members, or for their relatives.
+const GROUP_OPEN_PATTERN = /종사자|활동\s?지원사|도우미\s?양성|시설|단체|센터|기관|협회|법인|가족|부모|보호자|자녀|유족|배우자|기업|사업주|고용|채용|예방|인식|이해\s?교육|조기\s?발견|누구|(?<!이탈\s?)주민|인력|인건비|처우|귀농|귀촌|신규|예비|외국인/;
+const OTHER_PEOPLE = "노인|어르신|고령|임산부|영유아|아동|청년|청소년|저소득|취약|수급|차상위|다자녀|한부모|다문화|장애|보훈|유공자|북한|농업|어업";
+const LISTED_WITH_OTHERS = new RegExp("(?:"+OTHER_PEOPLE+")[가-힣]{0,4}\\s?(?:[·ㆍ・,\\/]|및|또는|와\\s|과\\s)|(?:[·ㆍ・,\\/]|및|또는)\\s?(?:"+OTHER_PEOPLE+")");
+const ALTERNATIVE_RULE = /(?:또는|이거나|혹은|[·ㆍ・,]|및)\s?(?:만\s?\d{1,3}\s?세|노인|어르신|임산부|영유아|아동|청년|한부모|다문화|장애|국가\s?유공|보훈|저소득|기초\s?생활|수급|차상위|다자녀|고령|북한)/;
+function reservedGroup(row) {
+ const f=row.fields || {}, name=String(f.name||"");
+ const named=Object.keys(TARGET_GROUPS).filter(key=>TARGET_GROUPS[key].words.test(name));
+ if(named.length!==1 || FEE_PATTERN.test(name) || LISTED_WITH_OTHERS.test(name)) return null;
+ // "결혼이민자 가족" names the group itself, so only its own words are removed before looking for others.
+ if(GROUP_OPEN_PATTERN.test(name.replace(/(?:한부모|다문화|모자|부자)\s?(?:가족|가정)|(?:국가|독립|참전)?\s?유공자/g,""))) return null;
+ const rules=[f.target,f.criteria].filter(Boolean).join(" ");
+ return ALTERNATIVE_RULE.test(rules)?null:named[0];
+}
+function otherGroup(row, groups) {
+ if(!Array.isArray(groups) || !groups.length) return false;
+ const reserved=reservedGroup(row);
+ return !!reserved && !groups.includes(reserved);
+}
+// Why a candidate leaves the default list: "region", "age", "stage", "group" or null. Only the person's own
+// answers are used.
 function excludedBy(row, input={}) {
  if(regionStatus(row,input.region,input.district)==="other") return "region";
  if(ageOutside(row,input.age,input.role)) return "age";
- return stageOutside(row,input.educationStage)?"stage":null;
+ if(stageOutside(row,input.educationStage)) return "stage";
+ return otherGroup(row,input.groups)?"group":null;
 }
 function splitByFit(matches, input) {
  const shown=[],hidden=[],counts={region:0,age:0};
@@ -346,7 +412,7 @@ function splitByFit(matches, input) {
  return {shown,hidden,counts};
 }
 function hiddenLabel(counts) {
- return [counts.region&&"다른 지역 "+counts.region+"건",counts.age&&"나이 조건 "+counts.age+"건",counts.stage&&"교육 단계 "+counts.stage+"건"].filter(Boolean).join(", ");
+ return [counts.region&&"다른 지역 "+counts.region+"건",counts.age&&"나이 조건 "+counts.age+"건",counts.stage&&"교육 단계 "+counts.stage+"건",counts.group&&"다른 대상 "+counts.group+"건"].filter(Boolean).join(", ");
 }
 // Stricter than ranking: the field must appear in the program name itself.
 function namedForTopics(row, interests) {
@@ -526,5 +592,5 @@ function initializeRecommendations() {
 }
 if(typeof module!=="undefined" && module.exports) module.exports={cleanProfile,rankCandidate,recommend,hasProfile,searchCandidates,
  REGIONS,normalizeRegion,recordRegion,regionStatus,regionNote,namedForTopics,
- textAgeWindow,ageWindow,titleWindow,stageOutside,situationFit,ageOutside,ageNote,excludedBy,splitByFit,hiddenLabel,DISTRICTS,recordDistrict};
+ textAgeWindow,ageWindow,titleWindow,programKey,programTwins,reservedGroup,otherGroup,TARGET_GROUPS,stageOutside,situationFit,ageOutside,ageNote,excludedBy,splitByFit,hiddenLabel,DISTRICTS,recordDistrict};
 if(typeof document!=="undefined") {initializeProfile();initializeRecommendations();}

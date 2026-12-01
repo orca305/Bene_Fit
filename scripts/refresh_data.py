@@ -1,6 +1,7 @@
 """Refresh collected benefit programs and housing notices without erasing history.
 
-collect  Fetch the program lists, and details of new or changed welfare programs, into a batch folder.
+collect  Fetch the program lists, details of new or changed welfare programs, a day's share of the
+         details still missing and the housing notices, into a batch folder.
 prepare  Merge them with the live collection and rebuild the catalog and knowledge files in that folder.
 apply    Plan by default. --rehearse applies to a restored copy and rolls back. --confirm backs up
          PostgreSQL, appends versions, verifies everything and moves the rebuilt files into place.
@@ -42,6 +43,9 @@ WELFARE = ('welfare-central', 'welfare-local')
 # Row numbers and totals of one response are not notice content.
 NOTICE_VOLATILE = {'lh-notice':('RNUM', 'ALL_CNT')}
 NOTICE_REQUESTS = 40
+# Daily detail requests for programs that never had one. The published development limits are
+# 100 (central) and 1,000 (local) requests a day; lists and changed programs use some of them.
+BACKFILL = {'welfare-central':75, 'welfare-local':500}
 MAX_MISSING = 0.05
 BATCH = re.compile(r'\d{8}-\d{6}')
 # Built files that replace the live ones, relative to the data root.
@@ -126,7 +130,55 @@ def detail_queue(live, diffs):
                     if (live/(source+'-detail')/f'{i}.json').exists()]
 
 
-def collect(batch, detail_requests, live=ROOT/'data/collection'):
+def backfill_queue(live, fresh, skip=()):
+    """Listed welfare programs without a stored detail, in list order, per source."""
+    queue = {}
+    for source in WELFARE:
+        ids = [row[KEYS[source]] for row in load(fresh/source/'catalog.json')]
+        queue[source] = [i for i in ids if (source, i) not in skip
+                         and not (live/(source+'-detail')/f'{i}.json').exists()]
+    return queue
+
+
+def detail_status(fresh, source, service_id):
+    path = fresh/(source+'-detail')/f'{service_id}.json'
+    return load(path)['result'].get('http_status') if path.exists() else None
+
+
+def backfill_details(fresh, queue, limits, stopped):
+    """A limit or authorization error stops that source; the rest is picked up by a later run."""
+    report = {}
+    for source, ids in queue.items():
+        done = {'missing':len(ids), 'fetched':0, 'failed':0, 'stop_reason':None}
+        report[source] = done
+        if source in stopped:
+            done['stop_reason'] = 'stopped earlier in this run'
+            continue
+        collection.BUDGET = collection.calls + limits.get(source, 0)
+        errors = 0
+        for service_id in ids:
+            if collection.calls >= collection.BUDGET:
+                break
+            try:
+                details.validate(details.fetch_detail(source, service_id), service_id)
+                done['fetched'] += 1
+                errors = 0
+            except ValueError:
+                # An unusable answer for one program says nothing about the next.
+                done['failed'] += 1
+            except RuntimeError:
+                if collection.calls >= collection.BUDGET:
+                    break
+                done['failed'] += 1
+                errors += 1
+                status = detail_status(fresh, source, service_id)
+                if status in (401, 403, 429) or errors >= 3:
+                    done['stop_reason'] = f'HTTP {status}' if status else 'three consecutive errors'
+                    break
+    return report
+
+
+def collect(batch, detail_requests, live=ROOT/'data/collection', backfill=None):
     """Network step. Read-only public API requests; rerunning a batch resumes from saved pages."""
     fresh = folder(batch) / 'fresh'
     collection.OUT = fresh
@@ -165,6 +217,8 @@ def collect(batch, detail_requests, live=ROOT/'data/collection'):
                 report['stop_reason'] = 'three consecutive errors'
                 break
     summary['details'] = report
+    summary['backfill'] = backfill_details(fresh, backfill_queue(live, fresh, set(queue)),
+                                           BACKFILL if backfill is None else backfill, stopped)
     collect_notices(fresh, summary)
     summary['requests'] = collection.calls
     write(fresh/'summary.json', summary)
@@ -278,6 +332,18 @@ def prepare(batch, allow_shrink=False, live_root=ROOT):
     # A gov24 program is observed anew when any of its three records changed.
     touched = {source:change['added'] | change['changed'] for source, (_, change) in diffs.items()}
     touched['gov24-list'] |= touched['gov24-detail'] | touched['gov24-conditions']
+    # A first detail changes a program's record even when its list row did not change.
+    backfilled = {}
+    for source in WELFARE:
+        listed = {row[KEYS[source]] for row in load(fresh/source/'catalog.json')}
+        backfilled[source] = set()
+        for path in (fresh/(source+'-detail')).glob('*.json'):
+            if path.stem in listed and not (live/(source+'-detail')/path.name).exists():
+                with contextlib.suppress(ValueError):
+                    details.validate(load(path), path.stem)
+                    backfilled[source].add(path.stem)
+        backfilled[source] -= touched[source]
+        touched[source] |= backfilled[source]
     for source in TIMED:
         key = KEYS[source]
         rows = {row[key]:row for row in diffs[source][0]}
@@ -322,7 +388,7 @@ def prepare(batch, allow_shrink=False, live_root=ROOT):
                          'changed':sum(after[i] != before[i] for i in before.keys() & after.keys()),
                          'removed':len(before.keys()-after.keys())},
               'missing_records':missing, 'stale_details':stale, 'returned_versions':len(returned),
-              'notices':notices}
+              'notices':notices, 'backfilled':{source:len(ids) for source, ids in backfilled.items()}}
     write(base/'report.json', report)
     return report
 
@@ -428,6 +494,8 @@ def main():
     first = sub.add_parser('collect')
     first.add_argument('--batch', default=dt.datetime.now().strftime('%Y%m%d-%H%M%S'))
     first.add_argument('--detail-requests', type=int, default=80)
+    first.add_argument('--backfill-central', type=int, default=BACKFILL['welfare-central'])
+    first.add_argument('--backfill-local', type=int, default=BACKFILL['welfare-local'])
     second = sub.add_parser('prepare')
     second.add_argument('batch')
     second.add_argument('--allow-shrink', action='store_true')
@@ -437,9 +505,10 @@ def main():
     third.add_argument('--confirm', action='store_true')
     args = parser.parse_args()
     if args.command == 'collect':
-        if args.detail_requests < 0:
-            parser.error('--detail-requests must not be negative')
-        result = {'batch':args.batch} | collect(args.batch, args.detail_requests)
+        if min(args.detail_requests, args.backfill_central, args.backfill_local) < 0:
+            parser.error('Request limits must not be negative')
+        result = {'batch':args.batch} | collect(args.batch, args.detail_requests, backfill={
+            'welfare-central':args.backfill_central, 'welfare-local':args.backfill_local})
         failed = any(x['status'] != 'COMPLETE' for x in result['sources'].values())
     elif args.command == 'prepare':
         result, failed = prepare(args.batch, args.allow_shrink), False

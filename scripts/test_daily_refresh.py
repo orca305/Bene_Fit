@@ -25,7 +25,7 @@ class Steps:
     def check(self):
         self.note('check')
 
-    def collect(self, batch, requests):
+    def collect(self, batch, requests, backfill=None):
         self.note('collect')
         refresh.folder(batch).mkdir(parents=True)
         status = 'INCOMPLETE' if self.fail == 'incomplete' else 'COMPLETE'

@@ -328,6 +328,52 @@ async function main() {
   assert.equal(order("seeking")[0],"미취업 청년 취업 훈련");
   assert.equal(order("employed")[0],"재직자 취업 훈련");
  }
+ {
+  // The same program from two sources is one card; look-alikes stay apart.
+  const gov=(id,name,agency)=>({id,source:"gov24",review_group:"unverified",fields:{name,agency,target:"주민"}});
+  const local=(id,name,district,source="welfare-local")=>({id,source,fields:{name,region:"대전광역시",district,target:"주민"}});
+  const rows=[gov("g1","대전 서구 청년 이사비 지원","대전광역시 서구"),local("w1","청년 이사비 지원사업","서구"),
+   local("w2","청년 이사비 지원","중구"),gov("g2","희망저축Ⅰ","대전광역시"),local("w3","희망저축Ⅱ"),
+   gov("g3","치매 검진","대전광역시"),gov("g4","치매 검진","대전광역시"),local("w4","치매 검진")];
+  const twins=match.programTwins(rows);
+  assert.deepEqual([...twins.keys()].sort(),["g1","w1"]);
+  const hits=rows.map((row,i)=>({record_id:row.id,cosine:0.9-i*0.01}));
+  const lists=listResults(rows,{purpose:"housing",region:"대전광역시",district:"서구"},hits);
+  assert.deepEqual([ids(lists.local).includes("g1"),ids(lists.local).includes("w1")],[true,false]);
+  assert.deepEqual(lists.local.find(x=>x.row.id==="g1").also.map(x=>x.id),["w1"]);
+  assert.ok(![...lists.hidden,...lists.other].some(x=>x.row.id==="w1"));
+  // A copy that left its source list gives way to the one still listed.
+  const gone=[{...rows[0],source_missing:true},rows[1]];
+  assert.deepEqual(ids(listResults(gone,{purpose:"housing",region:"대전광역시",district:"서구"},hits.slice(0,2)).local),["w1"]);
+ }
+ {
+  // Programs reserved for one group hide only after the person says which groups apply.
+  const row=(name,target="대상자")=>({id:name,source:"welfare-local",fields:{name,target}});
+  for(const [name,group] of [["장애인 휠체어 수리","disabled"],["저소득 장애인 의료비","disabled"],["한부모가족 난방비","single_parent"],
+    ["다문화가족 모국방문","multicultural"],["참전유공자 명예수당","veteran"],["북한이탈주민 정착 지원","defector"],["농업인 건강검진","farmer"]])
+   assert.equal(match.reservedGroup(row(name)),group,name);
+  for(const name of ["노인·장애인 급식","장애인 및 임산부 이동 지원","장애인가족 휴식 지원","장애인 활동지원사 처우개선","장애인 고용 장려금",
+    "장애 발생 예방교육","장애인 자녀 교육비","장애인 지원인력 수당","신규 농업인 현장실습","다문화 및 외국인 운전교실","다문화·북한이탈주민 바우처","농어촌 버스 지원","청년 월세 지원","장애인 체육시설 이용료 감면"])
+   assert.equal(match.reservedGroup(row(name)),null,name);
+  assert.equal(match.reservedGroup(row("장애인 목욕비","65세 이상 노인 또는 장애인")),null);
+  const wheel=row("장애인 휠체어 수리");
+  assert.deepEqual([undefined,[],["disabled"],["veteran"],["none"],["veteran","disabled"]].map(groups=>match.excludedBy(wheel,{groups})),
+   [null,null,null,"group","group",null]);
+  assert.deepEqual(cardTags(wheel,"hidden",{purpose:"living",groups:["none"]}),["다른 대상 안내"]);
+  assert.equal(match.hiddenLabel({region:0,age:0,group:3}),"다른 대상 3건");
+  assert.deepEqual(match.situationFit(wheel,{groups:["disabled"]}),{score:1.5,label:"장애인 관련"});
+  assert.deepEqual(cleanAnswers({groups:["veteran","bad","disabled"]}).groups,["disabled","veteran"]);
+  assert.deepEqual(cleanAnswers({groups:["disabled","none"]}).groups,["none"]);
+  assert.ok(!Object.hasOwn(cleanAnswers({groups:[]}),"groups") && !Object.hasOwn(cleanAnswers({groups:"disabled"}),"groups"));
+  // Never saved with a family, never sent, and not carried to another person.
+  assert.ok(!Object.hasOwn(cleanFamilies({version:1,families:[{id:"g",answers:{role:"self",groups:["disabled"]}}]})[0].answers,"groups"));
+  assert.ok(!semanticParams({purpose:"living",groups:["disabled"]}).toString().includes("disabled"));
+  assert.ok(!Object.hasOwn(updateAnswers({role:"self",groups:["disabled"]},"role","parent"),"groups"));
+  assert.deepEqual(updateAnswers({purpose:"living",groups:["disabled"]},"purpose","work").groups,["disabled"]);
+  assert.ok(!Object.hasOwn(updateAnswers({groups:["disabled"]},"groups",""),"groups"));
+  const chip=conditions({purpose:"living",groups:["disabled","veteran"]}).find(c=>c.key==="groups");
+  assert.deepEqual([chip.label,chip.text,chip.multi,chip.core],["해당 상황","장애인, 국가보훈·유족",true,true]);
+ }
  const family={version:1,families:[{id:"child-1",answers:{role:"child",purpose:"birth",months:6}},{id:"parent-1",answers:{role:"parent",purpose:"elder",age:72}},
   {id:"self-1",answers:{role:"self",purpose:"housing",housingNeed:"rent",tenure:"monthly"}}]};
  const envelope=await vault.encrypt(family,"Synthetic-Family-Only-2026!");

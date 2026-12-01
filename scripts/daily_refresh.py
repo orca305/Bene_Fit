@@ -1,6 +1,7 @@
 """One unattended refresh: collect, prepare, apply, build vectors and tidy up. Stops at the first problem.
 
 run                 Writes to the production database when the sources changed (after a backup).
+                    --backfill-central/--backfill-local change the day's share of missing details.
 run --plan-only     Collects and reports what would change. No database writes, no vectors, no tidying.
 status              Shows the last run.
 """
@@ -114,7 +115,7 @@ def save_status(value):
     temp.replace(target)
 
 
-def steps(result, batch, plan_only):
+def steps(result, batch, plan_only, backfill=None):
     def at(name):
         result['step'] = name
         save_status(result)
@@ -122,11 +123,12 @@ def steps(result, batch, plan_only):
     at('check')
     check_database()
     at('collect')
-    summary = refresh.collect(batch, DETAIL_REQUESTS)
+    summary = refresh.collect(batch, DETAIL_REQUESTS, backfill=backfill)
     incomplete = [name for name, source in summary['sources'].items() if source.get('status') != 'COMPLETE']
     if incomplete or len(summary['sources']) != len(refresh.KEYS):
         raise RuntimeError('Collection incomplete: ' + ', '.join(incomplete or ['sources missing']))
     result['details'] = summary.get('details')
+    result['backfill'] = summary.get('backfill')
     result['notice_problems'] = sorted(name for name, source in summary.get('notices', {}).items()
                                        if source.get('status') != 'COMPLETE')
     at('prepare')
@@ -161,7 +163,7 @@ def steps(result, batch, plan_only):
     result['removed'] = tidy()
 
 
-def run(plan_only=False, batch=None):
+def run(plan_only=False, batch=None, backfill=None):
     batch = batch or dt.datetime.now().strftime('%Y%m%d-%H%M%S')
     with single_run():
         logs = paths()[2]
@@ -173,7 +175,7 @@ def run(plan_only=False, batch=None):
         with (logs/f'{batch}.log').open('w', encoding='utf-8') as log, contextlib.redirect_stdout(log), \
                 contextlib.redirect_stderr(log):
             try:
-                steps(result, batch, plan_only)
+                steps(result, batch, plan_only, backfill)
                 result['status'] = 'success'
             except Exception as error:
                 # Messages can quote request addresses, so keys are removed before anything is written.
@@ -200,12 +202,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('command', choices=('run', 'status'))
     parser.add_argument('--plan-only', action='store_true')
+    parser.add_argument('--backfill-central', type=int, default=refresh.BACKFILL['welfare-central'])
+    parser.add_argument('--backfill-local', type=int, default=refresh.BACKFILL['welfare-local'])
     args = parser.parse_args()
     if args.command == 'status':
         target = paths()[1]
         print(target.read_text(encoding='utf-8') if target.exists() else 'No refresh has been run by this tool yet.')
         return
-    result = run(args.plan_only)
+    if min(args.backfill_central, args.backfill_local) < 0:
+        parser.error('Request limits must not be negative')
+    result = run(args.plan_only, backfill={'welfare-central':args.backfill_central,
+                                           'welfare-local':args.backfill_local})
     if sys.stdout:
         print(json.dumps(result, ensure_ascii=False, indent=2, default=str))
     sys.exit(int(result['status'] != 'success'))
