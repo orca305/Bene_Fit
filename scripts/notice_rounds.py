@@ -247,8 +247,18 @@ def compare(wanted,found):
     return {table:len(rows) for table,rows in wanted.items()}
 
 
+def require_mapping(manifest):
+    """A person must record who linked this notice to this program; code never decides it."""
+    approval=manifest.get('mapping_approval')
+    if not isinstance(approval,dict) or any(not isinstance(approval.get(k),str) or not approval[k].strip()
+            for k in ('reviewer','reviewed_at','note')):
+        raise ValueError('Notice-to-program mapping approval is missing')
+    moment(approval['reviewed_at'])
+
+
 def reconcile(db,manifests=None,root=ROOT):
     manifests=load_manifests() if manifests is None else manifests
+    for manifest in manifests:require_mapping(manifest)
     counts=compare(expected(db,manifests,root),actual(db))
     pilot=db.execute('SELECT cd,value_type_cd,unit_cd,descr,compare_yn FROM bene_fit.fact_def WHERE cd=%s',(FACT,)).fetchall()
     if pilot and pilot!=[PILOT_FACT]:raise ValueError('The pilot age fact changed')

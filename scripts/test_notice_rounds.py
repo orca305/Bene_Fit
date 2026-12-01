@@ -9,9 +9,9 @@ from pathlib import Path
 import shutil
 import sys
 from tempfile import TemporaryDirectory
-from psycopg.types.json import Jsonb
+import load_notice_round as loader
 import notice_rounds as module
-from notice_rounds import TABLES,JSON_COLUMNS,compare,expected,reconcile,actual,text_hash
+from notice_rounds import TABLES,compare,expected,reconcile,text_hash
 from pg_db import ROOT
 
 CANDIDATE='lh:2015122300021149:03:06:10'
@@ -44,7 +44,9 @@ def synthetic():
         a=Path(directory)/'a';b=Path(directory)/'b';a.write_bytes(b'x\ny\n');b.write_bytes(b'x\r\ny\r\n')
         assert text_hash(a)==text_hash(b)
         assert module.load_manifests(Path(directory)/'absent')==[]
-    print('Notice round comparisons, retirement, conflicts and stable hashes: PASS')
+    for bad in [{},{'mapping_approval':None},{'mapping_approval':{'reviewer':' ','reviewed_at':'2026-12-01T00:00:00+09:00','note':'x'}}]:
+        rejects(lambda:module.require_mapping(bad),'mapping approval is missing')
+    print('Notice round comparisons, retirement, mapping approval, conflicts and stable hashes: PASS')
 
 
 def build_manifest(db,root,remove_unresolved=False):
@@ -71,24 +73,15 @@ def build_manifest(db,root,remove_unresolved=False):
             'apply_start':'2026-11-30T10:00:00+09:00','apply_end':'2026-12-02T16:00:00+09:00',
             'period_verified':False,'source_status':None},
         'rules':{'draft_path':name,'draft_sha256':text_hash(root/name),'variant':'initial_youth','rev_no':1},
+        'mapping_approval':{'reviewer':'test-only','reviewed_at':'2026-12-01T00:00:00+09:00','note':'Rehearsal fixture'},
         'approval':None}
 
 
 def insert_rows(db,wanted):
-    """Write expected rows in dependency order. The production loader is a later step."""
-    order=('data_src','ingest_run','src_record','src_snapshot','aply_round','doc','doc_chunk','fact_def','question',
-           'rule_set','rule_node','rule_question','rule_evidence')
-    for table in order:
-        columns,_=TABLES[table];names=columns.split(',')
-        for row in wanted[table].values():
-            values=dict(zip(names,row))
-            if table=='src_record' and values['src_cd']=='lh-notice':
-                db.execute('UPDATE bene_fit.src_record SET benefit_id=%s,map_stat_cd=%s WHERE id=%s',
-                           (values['benefit_id'],values['map_stat_cd'],values['id']));continue
-            if table=='ingest_run':values['end_dttm']=db.execute('SELECT now()').fetchone()[0]
-            if table=='rule_set' and values['stat_cd']!='draft':raise ValueError('Fixtures insert drafts only')
-            params=[Jsonb(json.loads(v)) if n in JSON_COLUMNS and v is not None else v for n,v in values.items()]
-            db.execute(f"INSERT INTO bene_fit.{table}({','.join(values)}) VALUES ({','.join(['%s']*len(values))})",params)
+    """Write expected rows through the loader's own insert path."""
+    missing,_=loader.pending(db,wanted)
+    for table in loader.ORDER:
+        for values in missing[table]:loader.insert(db,table,values)
 
 
 def native(database):
@@ -172,6 +165,44 @@ def native(database):
                     review_dttm=now(),rvw_note='x' WHERE id=(SELECT id FROM bene_fit.rule_set WHERE aply_round_id IS NULL LIMIT 1)''')
                 rejects(lambda:verify(db,[],root),'unexpectedly approved')
             trial(mirror_approval)
+            def loading():
+                plan=loader.load(db,manifest,root=root)
+                assert not plan['blockers'] and sum(plan['to_insert'].values())==103 and not plan['apply'],plan
+                assert db.execute('SELECT count(*) FROM bene_fit.aply_round').fetchone()[0]==0
+                assert db.execute('SHOW transaction_read_only').fetchone()[0]=='off'
+                unmapped=manifest|{'mapping_approval':None}
+                assert loader.load(db,unmapped,root=root)['blockers']==['제도-공고 연결 승인 기록 없음']
+                rejects(lambda:loader.load(db,unmapped,apply=True,root=root),'Load blocked')
+                approving=manifest|{'approval':{'eff_start':'2026-11-18','ref_basis':'x','reviewer':'x',
+                    'reviewed_at':'2026-12-01T00:00:00+09:00','note':'x','coverage':'partial'}}
+                rejects(lambda:loader.load(db,approving,apply=True,root=root),'unresolved draft cannot be approved')
+                def failing(*_):raise ValueError('synthetic verification failure')
+                rejects(lambda:loader.load(db,manifest,apply=True,root=root,verifier=failing),'synthetic verification failure')
+                assert db.execute('SELECT count(*) FROM bene_fit.aply_round').fetchone()[0]==0
+                assert db.execute("SELECT count(*) FROM bene_fit.src_record WHERE type_cd='notice' AND benefit_id IS NOT NULL").fetchone()[0]==0
+                def newer_snapshot():
+                    db.execute('''INSERT INTO bene_fit.src_snapshot(src_record_id,run_id,cont_hash,raw_json,fetch_dttm)
+                        SELECT s.src_record_id,s.run_id,repeat('b',64),s.raw_json,now()+interval '1 day'
+                        FROM bene_fit.src_snapshot s WHERE s.cont_hash=%s''',(manifest['notice']['snapshot_hash'],))
+                    rejects(lambda:loader.load(db,manifest,apply=True,root=root),'최신 스냅샷이 아님')
+                trial(newer_snapshot)
+                done=loader.load(db,manifest,apply=True,root=root)
+                assert done['inserted']==103 and done['verification']=='passed' and done['approved'] is False
+                again=loader.load(db,manifest,apply=True,root=root)
+                assert again['inserted']==0 and again['already_present']==103,again
+                print('loader plan, blockers, rollback, apply and rerun: passed',flush=True)
+                altered=copy.deepcopy(manifest);altered['round']['title']='Different title'
+                rejects(lambda:loader.load(db,altered,root=root),'a stored row differs')
+                db.execute('UPDATE bene_fit.aply_round SET current_yn=false')
+                assert loader.load(db,manifest,root=root)['inactive_rounds']==1
+            trial(loading)
+            def generated():
+                made=loader.template(db,'config/draft.json',root)
+                assert made['mapping_approval'] is None and made['approval'] is None
+                for key in ('program_id','benefit_ver_hash','notice','attachment','rules'):
+                    assert made[key]==manifest[key],(key,made[key],manifest[key])
+                assert made['round']['published_at']=='2026-11-18T00:00:00+09:00' and made['round']['apply_start'] is None
+            trial(generated)
         assert db.execute('SELECT count(*) FROM bene_fit.cmmn_cd').fetchone()[0]==before
         assert db.execute('SELECT count(*) FROM bene_fit.aply_round').fetchone()[0]==0
     print('Native round reconciliation, tamper rejection, approval gate and rollback: PASS')
