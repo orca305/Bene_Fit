@@ -8,11 +8,27 @@ from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 from pg_db import ROOT, connect
-from pg_catalog import records, coverage
+from pg_catalog import records, coverage, org_regions, AFFILIATED_TYPES
+from profile_ui import REGIONS
 from serve_catalog import Handler
 
 
+def check_org_regions():
+    rows=[('gu','서울특별시 영등포구','시군구','318'),('do','경기도','광역시도','641'),
+          ('twice-a','부산광역시 중구','시군구','999'),('twice-b','대구광역시 중구','시군구','999'),
+          ('found','재단법인영등포구미래교육재단','지방출자_출연기관','318'),('corp','경기평택항만공사','지방공기업','641'),
+          ('school','대구광역시교육청','교육청','701'),('unknown-office','어느교육청','교육청','702'),
+          ('two','어느재단','지방출자_출연기관','999'),('none','어느재단','지방출자_출연기관','000'),
+          ('conflict','부산광역시시설공단','지방공기업','318'),('nation','한국장학재단','공공기관','318')]
+    result=org_regions(rows,REGIONS)
+    assert sorted(result)==['corp','found','school']
+    assert result['found']=={'org_type':'지방출자_출연기관','org_region':'서울특별시','org_places':['영등포구']}
+    assert result['corp']['org_region']=='경기도' and result['corp']['org_places']==[]
+    assert result['school']=={'org_type':'교육청','org_region':'대구광역시','org_places':[]}
+
+
 def main():
+    check_org_regions()
     with closing(sqlite3.connect((ROOT/'data/normalized/catalog.sqlite').as_uri()+'?mode=ro',uri=True)) as sqlite:
         original={rid:json.loads(raw) for rid,raw in sqlite.execute('SELECT id,record FROM benefits')}
     with connect() as db:
@@ -38,7 +54,12 @@ def main():
             expected.append({k:row.get(k) for k in ('id','source','review_group','detail_available')} | {
                 'fields':{k:v for k,v in row['fields'].items() if k in fields},
                 'source_condition_codes':{k:v for k,v in row.get('source_condition_codes',{}).items() if k in ('JA0110','JA0111')}})
+        owners={row['id']:{k:row.pop(k) for k in ('org_type','org_region','org_places')} for row in actual if 'org_type' in row}
         assert actual==expected
+        assert owners
+        for rid,owner in owners.items():
+            assert owner['org_type']==original[rid]['fields']['agency_type'] and owner['org_type'] in (*AFFILIATED_TYPES,'교육청')
+            assert owner['org_region'] in REGIONS
         rid=sorted(original)[0]
         assert get('/benefit?'+urlencode({'id':rid}))[0]==200
         assert get('/benefit?id=missing')[0]==404

@@ -8,6 +8,11 @@ const REGION_ALIASES = {"광주광역시":"전남광주통합특별시","전라�
 // requirement, so only plans to move count.
 const MOVING_PATTERN = /귀농|귀촌|귀어|(?:전입|이주)\s?(?:을\s?)?(?:예정|희망|계획|준비|하려|장려)/;
 const NATIONWIDE_PATTERN = /전국\s?(?:의\s?)?(?:대학|청년|누구|어디|모든)|전\s?국민|(?:거주지|지역)\s?(?:제한\s?(?:없|무)|무관|(?:에\s?)?상관\s?없)/;
+// Affiliated bodies may serve any visitor, so they are hidden only when the text states a locality.
+// Their facility fee discounts mix visitor and resident categories and are never hidden.
+const AGENCY_TYPES = ["지방출자_출연기관","지방공기업"];
+const FEE_PATTERN = /요금|이용료|사용료|수강료|입장료|관람료|대관|주차|감면|할인|감액/;
+const RESIDENCE_PATTERN = /거주|주소|주민\s?등록|관내|도내|시내(?!\s?버스)|[시구군도]민|소재/;
 function normalizeRegion(value) { return Object.hasOwn(REGION_ALIASES,value)?REGION_ALIASES[value]:value; }
 const ENUMS = {
  region:REGIONS,
@@ -46,13 +51,26 @@ function cleanProfile(input) {
  return profile;
 }
 function hasProfile(profile) { return Object.keys(profile).some(k=>!["version","interests"].includes(k)) || profile.interests.length > 0; }
-// A region is known only from an explicit field or a local government named as the agency.
-// Public corporations, education offices and shortened names stay unknown.
+// A region is known from an explicit field, a local government named as the agency, or the
+// server-resolved owner of a local body (organisation code, education office name).
+// Names alone are never guessed from.
 function recordRegion(row) {
  const f=row.fields || {}, explicit=normalizeRegion(f.region);
  if(REGIONS.includes(explicit)) return explicit;
  const first=normalizeRegion(String(f.agency||"").trim().split(/\s+/)[0]);
- return row.source==="gov24" && REGIONS.includes(first)?first:null;
+ if(row.source!=="gov24") return null;
+ if(REGIONS.includes(first)) return first;
+ const owner=normalizeRegion(row.org_region);
+ return REGIONS.includes(owner)?owner:null;
+}
+// Whether an affiliated body's own wording limits the program to its area. Its name is ignored.
+function statesLocality(row) {
+ const f=row.fields || {}, region=recordRegion(row);
+ let body=[f.name,f.summary,f.target,f.criteria].filter(Boolean).join(" ");
+ if(f.agency) body=body.split(f.agency).join(" ");
+ if(RESIDENCE_PATTERN.test(body) || (region && body.includes(region))) return true;
+ return (row.org_places||[]).some(place=>body.includes(place) ||
+  (place.length>2 && ["내","지역","관내"].some(word=>body.includes(place.slice(0,-1)+" "+word))));
 }
 function regionStatus(row, region) {
  const selected=normalizeRegion(region);
@@ -61,11 +79,13 @@ function regionStatus(row, region) {
  if(!found) return "unknown";
  if(found===selected) return "same";
  const f=row.fields || {}, body=[f.name,f.category,f.summary,f.target,f.criteria,f.benefit].filter(Boolean).join(" ");
- return MOVING_PATTERN.test(body)?"moving":NATIONWIDE_PATTERN.test(body)?"open":"other";
+ if(MOVING_PATTERN.test(body)) return "moving";
+ if(NATIONWIDE_PATTERN.test(body)) return "open";
+ return AGENCY_TYPES.includes(row.org_type) && (FEE_PATTERN.test(f.name||"") || !statesLocality(row))?"agency":"other";
 }
 function regionNote(row, region) {
  const status=regionStatus(row,region);
- return {unknown:"지역 조건 확인 필요",moving:"다른 지역 · 이주·귀농 관련 안내",open:"다른 지역 · 거주지 조건 확인 필요",other:"다른 지역 안내 · "+recordRegion(row)}[status]||null;
+ return {unknown:"지역 조건 확인 필요",moving:"다른 지역 · 이주·귀농 관련 안내",open:"다른 지역 · 거주지 조건 확인 필요",agency:"다른 지역 기관 · 이용 조건 확인 필요",other:"다른 지역 안내 · "+recordRegion(row)}[status]||null;
 }
 function splitByRegion(matches, region) {
  const shown=[],hidden=[];

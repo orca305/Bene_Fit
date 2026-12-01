@@ -68,6 +68,21 @@ async function main() {
   assert.deepEqual(status,{home:"same",away:"other",move:"moving",plan:"moving",resident:"other",campus:"open",anyone:"open",neighbors:"other",
    govhome:"same",govaway:"other",corp:"unknown",office:"unknown",short:"unknown",nation:"unknown",blank:"unknown",central:"unknown"});
   assert.ok(rows.every(row=>match.regionStatus(row,undefined)==="unfiltered" && match.regionStatus(row,"unknown")==="unfiltered"));
+  // Local bodies resolved by the server from their owning government.
+  const owned=(id,agency,org_type,org_region,extra={},org_places=[])=>({...gov(id,agency,extra),org_type,org_region,org_places});
+  const body=(id,extra,places)=>owned(id,"원주문화재단","지방출자_출연기관","강원특별자치도",{name:id,...extra},places);
+  const local_bodies=[body("resident",{target:"관내 주소를 둔 학생"}),body("district",{target:"원주시 소재 단체"},["원주시"]),
+   body("stem",{target:"원주 내 문화예술인"},["원주시"]),body("province",{target:"강원특별자치도 내 기업"}),
+   body("plain",{target:"만성질환자"},["원주시"]),body("busline",{target:"시내버스 이용자"}),
+   owned("ownname","원주시문화재단","지방출자_출연기관","강원특별자치도",{target:"원주시문화재단 회원"},["원주시"]),
+   body("요금 감면",{name:"체육시설 이용요금 감면",target:"시민 및 장애인"}),
+   owned("school","강원특별자치도교육청","교육청","강원특별자치도",{target:"다문화 학생"}),
+   owned("nearby","대전문화재단","지방출자_출연기관","대전광역시",{target:"대전 시민"}),owned("bad","어떤재단","지방출자_출연기관","없는도")];
+  assert.deepEqual(local_bodies.map(row=>match.regionStatus(row,"대전광역시")),
+   ["other","other","other","other","agency","agency","agency","agency","other","same","unknown"]);
+  assert.ok(match.regionNote(local_bodies[4],"대전광역시").includes("이용 조건 확인 필요"));
+  assert.equal(match.splitByRegion(local_bodies.map(row=>({row})),"대전광역시").hidden.length,5);
+  assert.equal(match.recordRegion({...local_bodies[0],source:"welfare-central"}),null);
   // Merged and renamed provinces, including answers saved before the change.
   for(const old of ["광주광역시","전라남도"]) {
    assert.equal(cleanAnswers({region:old}).region,"전남광주통합특별시");

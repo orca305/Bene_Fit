@@ -244,8 +244,13 @@ class Handler(BaseHTTPRequestHandler):
                     records=[]
                     fields=("name","agency","category","summary","target","criteria","benefit","region","district","life_stage")
                     rows=pg_records(db) if self.use_postgres else (json.loads(raw) for raw, in db.execute("SELECT record FROM benefits ORDER BY id"))
+                    owners={}
+                    if self.use_postgres:
+                        from pg_catalog import org_regions,org_rows
+                        from profile_ui import REGIONS
+                        owners=org_regions(org_rows(db),REGIONS)
                     for row in rows:
-                        records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} |
+                        records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} | owners.get(row.get("id"),{}) |
                             {"fields":{k:v for k,v in row["fields"].items() if k in fields},
                              "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})
                     return self.respond(200,json.dumps({"records":records},ensure_ascii=False),"application/json; charset=utf-8")
