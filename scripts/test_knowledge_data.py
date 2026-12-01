@@ -32,11 +32,15 @@ def main():
         assert not db.execute("PRAGMA foreign_key_check").fetchall()
         sections={}
         record_ids=set()
-        for doc,record_id,version,snapshot,fields in db.execute("SELECT id,record_id,version_hash,snapshot,fields FROM documents WHERE current=1"):
+        current_docs=set()
+        # Earlier versions stay after a refresh: check their content too, but only one may be current.
+        for doc,record_id,version,snapshot,fields,current in db.execute("SELECT id,record_id,version_hash,snapshot,fields,current FROM documents"):
             assert digest(packed(json.loads(snapshot)))==version
             sections[doc]=json.loads(fields)
-            assert record_id not in record_ids, "Multiple current documents for one record"
-            record_ids.add(record_id)
+            if current:
+                assert record_id not in record_ids, "Multiple current documents for one record"
+                record_ids.add(record_id)
+                current_docs.add(doc)
         catalog_ids={json.loads(line)['id'] for line in
                      (ROOT/'data/normalized/catalog.jsonl').read_text(encoding='utf-8').splitlines() if line.strip()}
         assert catalog_ids and record_ids==catalog_ids, "Knowledge records differ from the collected catalog"
@@ -65,11 +69,11 @@ def main():
             assert db.execute("SELECT count(*) FROM chunks c JOIN documents d ON d.id=c.document_id WHERE d.current=1 AND instr(c.text,?)>0",(term,)).fetchone()[0]>0
         jobs=0
         for line in (OUT/"embedding_jobs.jsonl").open(encoding="utf-8"):
-            job=json.loads(line);assert job["chunk_id"] in chunks
+            job=json.loads(line);assert chunks[job["chunk_id"]][0] in current_docs
             assert job["input_sha256"]==digest(job["input"])
             assert job["status"]=="pending_model_selection"
             jobs+=1
-        assert jobs==len(chunks)
-        print(f"Knowledge data PASS: documents={len(sections)}, chunks={len(chunks)}, draft conditions={checked}, embedding inputs={jobs}")
+        assert jobs==sum(chunk[0] in current_docs for chunk in chunks.values())
+        print(f"Knowledge data PASS: documents={len(sections)} (current={len(current_docs)}), chunks={len(chunks)}, draft conditions={checked}, embedding inputs={jobs}")
         if args.rebuild:print("Rebuild PASS: unchanged IDs/counts and source file hashes")
 if __name__=="__main__":main()
