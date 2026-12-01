@@ -1,8 +1,16 @@
 "use strict";
 const BF_KEY = "bene_fit_profile_v1";
 const NUMBER_LIMITS = {age:[0,120],household:[1,30],children:[0,20],income:[0,100000000],assets:[0,100000000],debt:[0,100000000]};
+const REGIONS = ["서울특별시","부산광역시","대구광역시","인천광역시","전남광주통합특별시","대전광역시","울산광역시","세종특별자치시","경기도","강원특별자치도","충청북도","충청남도","전북특별자치도","경상북도","경상남도","제주특별자치도"];
+// Earlier province names, including saved answers, map to the names used by the collected data.
+const REGION_ALIASES = {"광주광역시":"전남광주통합특별시","전라남도":"전남광주통합특별시","강원도":"강원특별자치도","전라북도":"전북특별자치도"};
+// Wording that can open a program to people living elsewhere. A bare "전입" usually states a residence
+// requirement, so only plans to move count.
+const MOVING_PATTERN = /귀농|귀촌|귀어|(?:전입|이주)\s?(?:을\s?)?(?:예정|희망|계획|준비|하려|장려)/;
+const NATIONWIDE_PATTERN = /전국\s?(?:의\s?)?(?:대학|청년|누구|어디|모든)|전\s?국민|(?:거주지|지역)\s?(?:제한\s?(?:없|무)|무관|(?:에\s?)?상관\s?없)/;
+function normalizeRegion(value) { return Object.hasOwn(REGION_ALIASES,value)?REGION_ALIASES[value]:value; }
 const ENUMS = {
- region:["서울특별시","부산광역시","대구광역시","인천광역시","광주광역시","대전광역시","울산광역시","세종특별자치시","경기도","강원특별자치도","충청북도","충청남도","전북특별자치도","전라남도","경상북도","경상남도","제주특별자치도"],
+ region:REGIONS,
  marriage:["미혼","기혼","기타"],employment:["재직 중","구직 중","자영업","학생","은퇴","기타"],
  housing:["자가","전세","월세","공공임대","가족과 거주","기타"],disability:["해당","해당 없음"]
 };
@@ -30,18 +38,52 @@ function cleanProfile(input) {
    if (Number.isInteger(number) && number >= min && number <= max) profile[key] = number;
   }
  }
- for (const [key,values] of Object.entries(ENUMS)) if (values.includes(input[key])) profile[key] = input[key];
+ for (const [key,values] of Object.entries(ENUMS)) {
+  const value = key==="region"?normalizeRegion(input[key]):input[key];
+  if (values.includes(value)) profile[key] = value;
+ }
  if (Array.isArray(input.interests)) profile.interests = [...new Set(input.interests.filter(x=>Object.hasOwn(TOPICS,x)))];
  return profile;
 }
 function hasProfile(profile) { return Object.keys(profile).some(k=>!["version","interests"].includes(k)) || profile.interests.length > 0; }
+// A region is known only from an explicit field or a local government named as the agency.
+// Public corporations, education offices and shortened names stay unknown.
+function recordRegion(row) {
+ const f=row.fields || {}, explicit=normalizeRegion(f.region);
+ if(REGIONS.includes(explicit)) return explicit;
+ const first=normalizeRegion(String(f.agency||"").trim().split(/\s+/)[0]);
+ return row.source==="gov24" && REGIONS.includes(first)?first:null;
+}
+function regionStatus(row, region) {
+ const selected=normalizeRegion(region);
+ if(!REGIONS.includes(selected)) return "unfiltered";
+ const found=recordRegion(row);
+ if(!found) return "unknown";
+ if(found===selected) return "same";
+ const f=row.fields || {}, body=[f.name,f.category,f.summary,f.target,f.criteria,f.benefit].filter(Boolean).join(" ");
+ return MOVING_PATTERN.test(body)?"moving":NATIONWIDE_PATTERN.test(body)?"open":"other";
+}
+function regionNote(row, region) {
+ const status=regionStatus(row,region);
+ return {unknown:"지역 조건 확인 필요",moving:"다른 지역 · 이주·귀농 관련 안내",open:"다른 지역 · 거주지 조건 확인 필요",other:"다른 지역 안내 · "+recordRegion(row)}[status]||null;
+}
+function splitByRegion(matches, region) {
+ const shown=[],hidden=[];
+ for(const item of matches) (regionStatus(item.row,region)==="other"?hidden:shown).push(item);
+ return {shown,hidden};
+}
+// Stricter than ranking: the field must appear in the program name itself.
+function namedForTopics(row, interests) {
+ const name=String((row.fields||{}).name||"");
+ return interests.some(topic=>Object.hasOwn(TOPICS,topic) && TOPICS[topic].some(word=>name.includes(word)));
+}
 function rankCandidate(row, input) {
  const profile=cleanProfile(input), f=row.fields || {};
  const haystack=[f.name,f.category,f.summary,f.target,f.life_stage].filter(Boolean).join(" ");
  const reasons=[]; let score=0;
  const add=(points,reason)=>{score+=points;reasons.push(reason);};
  for (const topic of profile.interests) if(TOPICS[topic].some(word=>haystack.includes(word))) add(4,topic+" 관심 분야");
- if (profile.region && f.region===profile.region) add(5,"거주 시도와 같은 지역 안내");
+ if (profile.region && recordRegion(row)===profile.region) add(5,"거주 시도와 같은 지역 안내");
  if (profile.age !== undefined) {
   const codes=row.source_condition_codes || {};
   const low=codes.JA0110, high=codes.JA0111;
@@ -176,8 +218,10 @@ function initializeRecommendations() {
    const response=await fetch("/api/catalog",{credentials:"omit",cache:"no-store"});
    if(!response.ok) throw new Error("catalog");
    const payload=await response.json(),search=document.getElementById("personal-search");
-   const ranked=search?searchCandidates(payload.records,profile,search.dataset.query,{scope:search.dataset.scope,source:search.dataset.source}):recommend(payload.records,profile);
-   document.getElementById("recommend-count").textContent=ranked.length.toLocaleString()+"건의 관련 후보";
+   const all=search?searchCandidates(payload.records,profile,search.dataset.query,{scope:search.dataset.scope,source:search.dataset.source}):recommend(payload.records,profile);
+   const split=splitByRegion(all,profile.region);let ranked=split.shown;
+   const count=()=>{document.getElementById("recommend-count").textContent=ranked.length.toLocaleString()+"건의 관련 후보"+(ranked!==all && split.hidden.length?" · 다른 지역 "+split.hidden.length.toLocaleString()+"건 숨김":"");};
+   count();
    status.textContent=ranked.length?"추천 이유를 확인한 뒤 공식 안내에서 세부 조건을 살펴보세요.":"현재 비교 가능한 정보와 관련된 후보를 찾지 못했어요. 관심 분야나 생활 정보를 추가하거나 직접 검색해 주세요.";
    let shown=0;
    function renderMore() {
@@ -187,7 +231,7 @@ function initializeRecommendations() {
        e("span",row.detail_available?"상세 정보 있음":"상세 수집 대기","card-status"));
      const heading=e("h2"),link=e("a",f.name||"이름 미확인");
      link.href="/benefit?"+new URLSearchParams({id:row.id});heading.append(link);
-     const tags=e("div",undefined,"reasons");for(const reason of reasons.slice(0,3)) tags.append(e("span",reason,"reason"));
+     const tags=e("div",undefined,"reasons"),note=regionNote(row,profile.region);for(const reason of [note,...reasons].filter(Boolean).slice(0,3)) tags.append(e("span",reason,"reason"));
      card.append(top,heading,e("div",f.agency||"기관 미확인","meta"),e("p",f.summary||"설명 미확인"),tags,
        e("div","세부 소득·자산 기준 및 신청 가능 여부 확인 필요","recommend-info"));
      container.append(card);
@@ -195,8 +239,15 @@ function initializeRecommendations() {
     shown=Math.min(shown+12,ranked.length);more.classList.toggle("hidden",shown>=ranked.length);
    }
    more.addEventListener("click",renderMore);renderMore();
+   if(split.hidden.length) {
+    const toggle=e("button","","secondary");toggle.type="button";
+    const label=()=>{toggle.textContent=ranked===all?"내 지역 기준으로 보기":"다른 지역 안내 "+split.hidden.length.toLocaleString()+"건도 보기";};
+    toggle.addEventListener("click",()=>{ranked=ranked===all?split.shown:all;shown=0;container.replaceChildren();label();count();renderMore();});
+    label();status.after(toggle);
+   }
   } catch {status.textContent="혜택 목록을 불러오지 못했어요. 새로고침해 주세요. 프로필은 서버로 전송되지 않았습니다.";}
  });
 }
-if(typeof module!=="undefined" && module.exports) module.exports={cleanProfile,rankCandidate,recommend,hasProfile,searchCandidates};
+if(typeof module!=="undefined" && module.exports) module.exports={cleanProfile,rankCandidate,recommend,hasProfile,searchCandidates,
+ REGIONS,normalizeRegion,recordRegion,regionStatus,regionNote,splitByRegion,namedForTopics};
 if(typeof document!=="undefined") {initializeProfile();initializeRecommendations();}

@@ -226,7 +226,8 @@ class Handler(BaseHTTPRequestHandler):
                 if self.use_postgres:
                     import pg_embeddings
                     try:
-                        result=pg_embeddings.search(query,20)
+                        # The browser drops other regions locally, so it needs spare candidates.
+                        result=pg_embeddings.search(query,100)
                     except RuntimeError as error:
                         print(f'Semantic request failed: {type(error).__name__}',file=sys.stderr,flush=True)
                         return self.respond(503,json.dumps({'error':'EMBEDDING_UNAVAILABLE','message':'의미 검색을 준비 중입니다. 키워드 방식으로 안내합니다.'},ensure_ascii=False),'application/json; charset=utf-8')

@@ -4,6 +4,8 @@
 
 ## 바로 이어갈 작업
 
+**방향(2026-12-01 사용자):** 목표는 흩어진 복지·주거·지원금 정보를 모아 사용자에게 해당하는 것만 보여 주는 서비스다. 개인정보는 서버 암호화 저장·새 혜택 알림으로 결정했다([SERVER_PROFILE_DESIGN.md](SERVER_PROFILE_DESIGN.md), 구현 전). 시도 거르기는 구현했다([REGION_FILTER.md](REGION_FILTER.md)). 지역 재단·공단의 지역 인식, 시군구, 나이·대상 특성이 남았다. 다음은 거르기 → 자동 갱신 → 인증 → 암호화 저장 → 알림 순서다. 공고 회차·청년 규칙 작업은 상세 자격 확인용으로 뒤에 둔다. 지인 테스트는 맨 마지막이다. 아래 항목들은 이전 계획·진행 기록이다.
+
 **진행(2026-11-30):** 정정 이력 3개 차수를 확인하고 청년 경로 원문 검토 초안을 [NOTICE_YOUTH_PATH_REVIEW.md](NOTICE_YOUTH_PATH_REVIEW.md)에 기록했다. 원본·1차 PDF를 확보해 대조했다. 1차와 현재 PDF는 같은 파일이고 원본과는 3·5쪽의 오기만 다르다. 사실·질문 초안은 [YOUTH_PATH_RULE_DRAFT.md](YOUTH_PATH_RULE_DRAFT.md)와 config/youth_path_draft.json에 작성했다(test_youth_path_draft.py·.cjs). 남은 것은 자동차가액 산정 방식 확인, 질문 문구 검토, 첨부 적재·회차·검증기 설계다. 규칙·회차·DB는 변경하지 않았다. 새 PC에는 원본 PDF·추출문(`data/review/attachments/29fdd320…`)도 옮긴다. 아래 목록은 시작 시점의 계획이다.
 
 **수원당수 정정 전 원문과 현재 첨부의 차이를 확인하고 청년 경로의 전체 조건을 검토한다.** 검토가 끝난 범위에서 제도 버전과 공고 회차를 명시적으로 연결하는 것이 다음 단계다. 현재 회차·실행 규칙을 승인한 상태가 아니다.
@@ -87,7 +89,7 @@ Git만 받아서는 데이터·모델·비공개 설정이 복구되지 않는�
 - 별도 DB 복원을 실제 검증한 덤프: `bene_fit-evidence-20261130.dump`,446,858,030bytes.
 - 복원 DB bene_fit_restorecheck_20261130에서 원본 전량 대조와 벡터77,681개 내용 해시/생성시각 일치를 확인했다. 이 덤프는 질문 연결 전 시점이라 fact_def0이고 운영 DB는1이다.
 - 2026-12-01 rule-pilot 덤프를 `bene_fit_restorecheck_20261201`에 복원해 원본 대조·벡터·21개 테이블 전체 행 일치를 확인했다. 상세 절차는 [POSTGRES_OPERATIONS.md](POSTGRES_OPERATIONS.md).
-- 첨부 적재·회차·검증기 설계는 [NOTICE_ROUND_LOADING_DESIGN.md](NOTICE_ROUND_LOADING_DESIGN.md)다. 검증기 범위 분리와 008 SQL은 구현했다(test_notice_rounds.py). 008은 운영 DB에 미적용이며 적재기·회차 명세는 없다. 회차는 `config/rounds` 명세 없이 넣으면 검증과 증분 갱신이 실패한다.
+- 첨부 적재·회차·검증기 설계는 [NOTICE_ROUND_LOADING_DESIGN.md](NOTICE_ROUND_LOADING_DESIGN.md)다. 검증기 범위 분리·008 SQL·적재기(load_notice_round.py, 기본은 계획)는 구현했다(test_notice_rounds.py). 008은 운영 DB에 미적용이며 연결 승인과 회차 명세는 없다. 남은 것은 회차 수명 주기(갱신 연동), 근거 요약의 첨부 제외, 화면의 회차 표시다. 회차는 `config/rounds` 명세 없이 넣으면 검증과 증분 갱신이 실패한다.
 
 ```powershell
 .venv-embedding\Scripts\python.exe scripts/test_notice_attachment.py

@@ -184,8 +184,8 @@ def activate():
 
 
 def search(query, limit=5, allow_inactive=False):
-    if not isinstance(query,str) or not query.strip() or len(query)>500 or not 1<=limit<=20:
-        raise ValueError('Query needs 1-500 characters; limit must be 1-20')
+    if not isinstance(query,str) or not query.strip() or len(query)>500 or not 1<=limit<=100:
+        raise ValueError('Query needs 1-500 characters; limit must be 1-100')
     # Serialize exact scans with encoding on this local server to avoid disk contention.
     with MODEL_LOCK:
         with connect() as db:
