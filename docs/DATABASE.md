@@ -168,3 +168,7 @@ node scripts/test_postgres_schema.cjs
 설계 SQL 실행, 중복 원천/현재 버전 거절, 다른 제공자/제도 근거 연결 거절, 대상이 다른 질문 연결 거절, 필수 질문 생성 거절, 근거 누락·인용 불일치 승인 거절, 정상 합성 규칙 승인·퇴역, 승인 규칙·사실·질문·원문 변경 거절, 현재 버전 뷰를 확인했다. 이 테스트 데이터는 합성 데이터이며 실제 제도 승인 데이터가 아니다. 선택 pgvector 확장은 검증 환경에 없으므로 실행 테스트하지 못했다.
 
 현재 적재 건수·접속·백업·데스크탑 복원은 [POSTGRES_OPERATIONS.md](POSTGRES_OPERATIONS.md)에 정리했다. 이름 대응표는 [name_map.json](../database/name_map.json)이다. 다음은 PostgreSQL 증분 갱신과 실제 제도별 규칙 연결이며, 임베딩 모델 선택·벡터 생성은 데스크탑에서 진행한다.
+
+## 회원 스키마 (미적용)
+
+`database/009_member_auth.sql`은 별도 `bene_fit_member` 스키마에 `member`·`member_credential`·`member_session`과 공통코드 `MEMBER_STAT`·`AUTH_PROVIDER`를 만든다. 개인정보 테이블이라 소프트 삭제·삭제 거절 트리거를 붙이지 않고 실제로 지운다. 회원 번호는 감사 열(`rgst_id` 등)과 같은 BIGINT다. **운영 DB에는 적용하지 않았다.** [로그인과 세션](AUTH.md)

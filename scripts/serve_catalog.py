@@ -12,6 +12,7 @@ import threading
 import time
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+import auth_web
 from catalog import OUTPUT, norm
 from profile_ui import profile_body, recommended_body
 from guided_ui import guided_body
@@ -69,6 +70,7 @@ def safe_link(url, label, button=False):
 
 
 def layout(title, body, active="/"):
+    account = '<a href="/account">계정</a>' if Handler.auth else ''
     paths = {
         "/": ("맞춤 혜택 검색", '<path d="M3 10 12 3l9 7v10H3z"/><path d="M9 20v-7h6v7"/>'),
         "/recommended": ("나의 맞춤 혜택", '<path d="m12 3 2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8L6.6 20l1-6-4.4-4.6 6.1-.9z"/>'),
@@ -84,7 +86,7 @@ def layout(title, body, active="/"):
 </head><body><aside class="sidebar"><a class="brand" href="/"><span class="logo">BF</span><span>Bene<em>_Fit</em></span></a>
 <p class="brand-sub">Your Benefits, Your Best Friend.</p><div class="nav-label">MY BENEFITS</div><nav aria-label="주요 메뉴">{nav}</nav>
 <div class="sidebar-bottom">내 삶에 딱 맞는 혜택<br>가장 가까운 생활 혜택 친구.</div></aside><div class="app">
-<header class="topbar"><span>발견하는 혜택, 달라지는 일상</span><a href="/progress">데이터 준비 과정</a><a href="/my">나의 프로필</a></header>
+<header class="topbar"><span>발견하는 혜택, 달라지는 일상</span><a href="/progress">데이터 준비 과정</a><a href="/my">나의 프로필</a>{account}</header>
 <main class="wrap">{body}<footer>Bene_Fit · Your Benefits, Your Best Friend.<br>최종 자격과 신청 가능 여부는 해당 기관의 공식 안내를 확인해 주세요. 같은 제도가 출처별로 표시될 수 있습니다.</footer></main></div></body></html>"""
 
 
@@ -140,22 +142,28 @@ def detail(record):
 class Handler(BaseHTTPRequestHandler):
     database=OUTPUT/"catalog.sqlite"
     use_postgres=True
+    # Set at startup only when sign-in is configured; otherwise there are no account routes.
+    auth=None
 
     def log_message(self,*args):
         pass
 
-    def respond(self,status,body,content_type="text/html; charset=utf-8"):
+    def respond(self,status,body,content_type="text/html; charset=utf-8",cookies=(),headers=()):
         data=body.encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type",content_type)
         self.send_header("Content-Length",str(len(data)))
         self.send_header("Cache-Control","no-store")
+        for cookie in cookies: self.send_header("Set-Cookie",cookie)
+        for name,value in headers: self.send_header(name,value)
         self.send_header("X-Content-Type-Options","nosniff")
         self.send_header("Content-Security-Policy","default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'")
         self.end_headers()
         self.wfile.write(data)
 
     def do_POST(self):
+        if self.auth and self.path in auth_web.POSTS:
+            return auth_web.post(self,self.auth,layout)
         def respond(status,value):
             return self.respond(status,json.dumps(value,ensure_ascii=False),'application/json; charset=utf-8')
         if self.path!='/api/evidence-summary':
@@ -188,6 +196,8 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         try:
             parsed=urlsplit(self.path)
+            if self.auth and auth_web.get(self,self.auth,layout,parsed.path,parsed.query):
+                return
             params=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=12)
             if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/progress.js","/rules.js"):
                 content_type = "text/css; charset=utf-8" if parsed.path.endswith(".css") else "text/javascript; charset=utf-8"
@@ -298,6 +308,7 @@ def main():
         with pg_connect() as db: db.execute('SELECT 1 FROM bene_fit.benefit_ver LIMIT 1')
     except psycopg.Error:
         parser.error('PostgreSQL is unavailable or not migrated; check .env.postgres and run migrate_postgres.py')
+    Handler.auth=auth_web.ready()
     # Prevent a second Windows server from sharing the same listening port.
     ThreadingHTTPServer.allow_reuse_address=False
     server=ThreadingHTTPServer(("127.0.0.1",args.port),Handler)
