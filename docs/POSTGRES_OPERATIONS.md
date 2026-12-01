@@ -12,7 +12,7 @@
 
 초안 질문 연결 후 새 백업은 `D:/Bene_Fit/backups/bene_fit-rule-pilot-20261130.dump`다. 이 새 덤프 생성/복사와 이전 evidence 덤프의 실제 복원 검증을 구분한다.
 
-2026-11-30 최신: 백업 후 정규화 자료의 새 버전119개를 scripts/sync_postgres.py --apply로 증분 적재했다. 재실행 pending0·전체 검증·실패 롤백 검사를 통과했다. 초기 importer를 재실행하지 않는다. 현재 벡터77,681개이며007_search_cache.sql과 D 드라이브 Compose의1GB 버퍼를 사용한다. 실행 순서와 백업 경로는 [순차 개발 기록](SEQUENTIAL_DEVELOPMENT.md)을 따른다. 승인 규칙이 생긴 뒤의 갱신 조정은 별도 구현해야 한다. 2026-12-01부터 새 수집을 포함한 갱신 순서는 [DATA_REFRESH.md](DATA_REFRESH.md)를 따른다.
+2026-11-30 최신: 백업 후 정규화 자료의 새 버전119개를 scripts/sync_postgres.py --apply로 증분 적재했다. 재실행 pending0·전체 검증·실패 롤백 검사를 통과했다. 초기 importer를 재실행하지 않는다. 현재 벡터77,681개이며007_search_cache.sql과 D 드라이브 Compose의1GB 버퍼를 사용한다. 실행 순서와 백업 경로는 [순차 개발 기록](SEQUENTIAL_DEVELOPMENT.md)을 따른다. 승인 규칙이 생긴 뒤의 갱신 조정은 별도 구현해야 한다. 2026-12-01부터 새 수집을 포함한 갱신 순서는 [DATA_REFRESH.md](DATA_REFRESH.md)를 따른다. 같은 날 컨테이너 자동 재시작(`unless-stopped`)을 켰다.
 
 2026-11-28 최신: PG17.12 + pgvector0.8.7, 기본20개와 emb_vector를 합해 실제21개 테이블. KURE-v3 1024차원77,201벡터 생성·검색 활성화 완료. 아래 이전 기록과 구분하며 실행은 [POSTGRES_EMBEDDINGS.md](POSTGRES_EMBEDDINGS.md)를 따른다.
 

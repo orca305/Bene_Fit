@@ -3,6 +3,8 @@ services:
   pg:
     image: postgres:17-alpine
     container_name: bene-fit-pg
+    # Comes back after a reboot once Docker Desktop starts, unless it was stopped by hand.
+    restart: unless-stopped
     env_file: .env.postgres
     environment:
       PGPORT: "5432"

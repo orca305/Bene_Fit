@@ -4,6 +4,7 @@ from contextlib import closing
 import html
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import os
 from pathlib import Path
 import sqlite3
 import psycopg
@@ -15,7 +16,7 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import auth_web
 from catalog import OUTPUT, norm
 from guided_ui import guided_body, family_body
-from pg_db import connect as pg_connect
+from pg_db import connect as pg_connect, wait_for_database
 from pg_catalog import records as pg_records, coverage as pg_coverage
 WEB = Path(__file__).resolve().parents[1] / 'web'
 SEMANTIC_PURPOSES = {'birth':'출산 육아 양육 지원', 'elder':'노인 부모님 생활 돌봄 지원',
@@ -297,12 +298,24 @@ def warm_search():
         print(f'Search warmup failed: {type(error).__name__}',file=sys.stderr,flush=True)
 
 
+def log_without_console(folder=Path(__file__).resolve().parents[1]/'data/knowledge'):
+    """A server started at sign-in has no console; libraries still need somewhere to print."""
+    if sys.stdout is not None and sys.stderr is not None:
+        return
+    folder.mkdir(parents=True,exist_ok=True)
+    sys.stdout=(folder/'web.stdout.log').open('w',encoding='utf-8',buffering=1)
+    sys.stderr=(folder/'web.stderr.log').open('w',encoding='utf-8',buffering=1)
+    (folder/'web.pid').write_text(str(os.getpid()),encoding='ascii')
+
+
 def main():
+    log_without_console()
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port",type=int,default=8765)
+    parser.add_argument('--wait-database',type=int,default=0,help='Seconds to wait for PostgreSQL to start')
     args=parser.parse_args()
     try:
-        with pg_connect() as db: db.execute('SELECT 1 FROM bene_fit.benefit_ver LIMIT 1')
+        wait_for_database(args.wait_database)
     except psycopg.Error:
         parser.error('PostgreSQL is unavailable or not migrated; check .env.postgres and run migrate_postgres.py')
     Handler.auth=auth_web.ready()

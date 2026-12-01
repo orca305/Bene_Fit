@@ -1,9 +1,25 @@
 """Local PostgreSQL connection; never print connection strings or credentials."""
 import os
 from pathlib import Path
+import time
 import psycopg
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def wait_for_database(seconds, check=None, clock=time.monotonic, sleep=time.sleep):
+    """Run check until it succeeds. Docker Desktop is often still starting right after sign-in."""
+    def query():
+        with connect() as db:
+            db.execute('SELECT 1 FROM bene_fit.benefit_ver LIMIT 1')
+    deadline = clock() + seconds
+    while True:
+        try:
+            return (check or query)()
+        except psycopg.OperationalError:
+            if clock() >= deadline:
+                raise
+            sleep(10)
 
 
 def connect(*, database=None):
