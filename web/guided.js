@@ -1,5 +1,5 @@
 "use strict";
-const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rankCandidate,REGIONS,normalizeRegion,regionStatus,regionNote,splitByRegion,namedForTopics};
+const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rankCandidate,REGIONS,normalizeRegion,regionStatus,regionNote,namedForTopics,ageNote,excludedBy,splitByFit,hiddenLabel};
 const FAMILY_KEY="bene_fit_families_v1";
 const ROLES={self:"나",child:"자녀",parent:"부모님",household:"우리 가구"};
 const PURPOSES={birth:"출산·육아",elder:"부모님 생활·돌봄",housing:"주거 지원",living:"생활비",work:"취업·창업",medical:"건강·의료",education:"교육·장학"};
@@ -145,24 +145,24 @@ function semanticCandidates(rows,input,hits) {
    reasons:["설명 문장 의미 검색",...match.reasons],assessment:"확인 필요"}];
  }).sort((a,b)=>b.score-a.score||a.row.id.localeCompare(b.row.id));
 }
-// Region exclusion runs in the browser. Relevance order decides which candidates fill the list.
-function regionResults(rows,input,hits,size=20) {
- const region=cleanAnswers(input).region,records=new Map(rows.map(row=>[row.id,row]));
- const other=hit=>{const row=records.get(hit.record_id);return !!row && BFMatch.regionStatus(row,region)==="other";};
- const top=hits.slice(0,size);
- const matches=semanticCandidates(rows,input,hits.filter(hit=>!other(hit)).slice(0,size));
+// Region and age exclusion run in the browser. Relevance order decides which candidates fill the list.
+function fittedResults(rows,input,hits,size=20) {
+ const answers=cleanAnswers(input),region=answers.region,records=new Map(rows.map(row=>[row.id,row]));
+ const excluded=hit=>{const row=records.get(hit.record_id);return !!row && !!BFMatch.excludedBy(row,answers);};
+ const top=semanticCandidates(rows,input,hits.slice(0,size));
+ const matches=semanticCandidates(rows,input,hits.filter(hit=>!excluded(hit)).slice(0,size));
  // Too few left: add the selected region's own programs in the same field, after the search results.
- if(region && cleanAnswers(input).purpose && matches.length<size) {
+ if(region && answers.purpose && matches.length<size) {
   const listed=new Set(matches.map(item=>item.row.id));
   const topics=targetProfile(input).interests;
   for(const item of guidedCandidates(rows,input)) {
    if(matches.length>=size)break;
    if(listed.has(item.row.id) || BFMatch.regionStatus(item.row,region)!=="same" ||
-      !BFMatch.namedForTopics(item.row,topics))continue;
+      !BFMatch.namedForTopics(item.row,topics) || BFMatch.excludedBy(item.row,answers))continue;
    matches.push({...item,reasons:["내 지역의 같은 분야 안내",...item.reasons]});
   }
  }
- return {matches,hidden:top.filter(other).length,all:semanticCandidates(rows,input,top)};
+ return {matches,hidden:BFMatch.splitByFit(top,answers).counts,all:top};
 }
 function initializeGuided() {
  const root=document.getElementById("guided-search");if(!root) return;
@@ -170,7 +170,7 @@ function initializeGuided() {
  let answers={},index=0,records=null,families=[],familyId=null,loadVersion=0,renderVersion=0;
  const query=root.dataset.query||"";
  const message=text=>{el("guided-message").textContent=text;};
- const hideResults=()=>{document.getElementById("region-toggle")?.remove();++renderVersion;el("guided-output").classList.add("hidden");el("guided-results").replaceChildren();el("save-family-panel").classList.add("hidden");};
+ const hideResults=()=>{document.getElementById("fit-toggle")?.remove();++renderVersion;el("guided-output").classList.add("hidden");el("guided-results").replaceChildren();el("save-family-panel").classList.add("hidden");};
  function showQuestion(focus=true) {
   const list=questions(answers);index=Math.min(index,list.length-1);const q=list[index];
   el("question-panel").classList.remove("hidden");el("question-progress").textContent=(index+1)+" / "+list.length+" · 모든 개인정보 질문은 선택";
@@ -203,11 +203,11 @@ function initializeGuided() {
   const intentLabel=intentField && DETAIL_OPTIONS[intentField].find(([value])=>value===answers[intentField])?.[1];
   el("guided-summary").textContent=[ROLES[answers.role]||"대상 미선택",PURPOSES[answers.purpose],intentLabel,answers.region,query&&"검색어: "+query].filter(Boolean).join(" · ");
   el("guided-results").replaceChildren();el("guided-more").classList.add("hidden");el("guided-results-status").textContent="관련 안내를 찾고 있어요.";
-  el("region-toggle")?.remove();
+  el("fit-toggle")?.remove();
   try {
    if(!records) {const response=await fetch("/api/catalog",{credentials:"omit",cache:"no-store"});if(!response.ok) throw new Error("catalog");records=(await response.json()).records;}
    if(version!==renderVersion) return;
-   let matches,searchNote,everything,hiddenCount;
+   let matches,searchNote,everything,hidden;
    try {
     // Only public search terms and a broad purpose leave the browser; family answers stay here.
     const params=semanticParams(answers,query);
@@ -215,20 +215,20 @@ function initializeGuided() {
     if(!response.ok)throw new Error("semantic");
     const semantic=await response.json();
     if(version!==renderVersion)return;
-    const filtered=regionResults(records,answers,semantic.results);
-    matches=filtered.matches;everything=filtered.all;hiddenCount=filtered.hidden;
+    const filtered=fittedResults(records,answers,semantic.results);
+    matches=filtered.matches;everything=filtered.all;hidden=filtered.hidden;
     const c=semantic.coverage;
     searchNote=(c.model||"로컬 모델")+" 의미 검색 · "+(c.complete?"수집된 설명 조각 전체":c.indexed_chunks.toLocaleString()+" / "+c.eligible_chunks.toLocaleString()+"개 조각 준비 중 · 일부 데이터만 검색")+" · ";
    } catch {
     if(version!==renderVersion)return;
     everything=guidedCandidates(records,answers,query);searchNote="의미 검색을 사용할 수 없어 기존 키워드 방식으로 표시합니다. · ";
-    const split=BFMatch.splitByRegion(everything,answers.region);matches=split.shown;hiddenCount=split.hidden.length;
+    const split=BFMatch.splitByFit(everything,cleanAnswers(answers));matches=split.shown;hidden=split.counts;
    }
    let shown=0;
    const unanswered=questions(answers).filter(q=>!["role","purpose"].includes(q.key) && answers[q.key]===undefined).length;
-   const filteredMatches=matches;
+   const filteredMatches=matches,hiddenCount=hidden.region+hidden.age;
    function describe() {
-    const excluded=matches===filteredMatches && hiddenCount?" · 다른 지역 "+hiddenCount+"건 숨김":"";
+    const excluded=matches===filteredMatches && hiddenCount?" · 숨김: "+BFMatch.hiddenLabel(hidden):"";
     el("guided-results-status").textContent=searchNote+(matches.length?matches.length+"건의 관련 후보"+excluded+" · 미응답 "+unanswered+"개 항목은 확인 필요입니다.":"현재 검색 범위에서 관련 후보를 찾지 못했습니다"+excluded+". 자격 미충족 판정은 아닙니다.");
    }
    describe();
@@ -269,7 +269,7 @@ function initializeGuided() {
       });
       card.append(summaryButton,summaryOutput);
      }
-     const tags=make("div",undefined,"reasons"),note=BFMatch.regionNote(row,answers.region);for(const reason of [note,...reasons].filter(Boolean).slice(0,3)) tags.append(make("span",reason,"reason"));card.append(tags);
+     const tags=make("div",undefined,"reasons"),notes=[BFMatch.regionNote(row,answers.region),BFMatch.ageNote(row,answers.age)];for(const reason of [...notes,...reasons].filter(Boolean).slice(0,3)) tags.append(make("span",reason,"reason"));card.append(tags);
      const additional=make("button","선택 · 관련 질문 더 보기","secondary");additional.type="button";additional.addEventListener("click",()=>{index=Math.max(2,questions(answers).findIndex(q=>!["role","purpose"].includes(q.key)&&answers[q.key]===undefined));hideResults();showQuestion();});card.append(additional);
      el("guided-results").append(card);
     }
@@ -277,8 +277,8 @@ function initializeGuided() {
    }
    el("guided-more").onclick=more;more();
    if(hiddenCount) {
-    const toggle=make("button","","secondary");toggle.type="button";toggle.id="region-toggle";
-    const label=()=>{toggle.textContent=matches===filteredMatches?"다른 지역 안내 "+hiddenCount+"건도 보기":"내 지역 기준으로 보기";};
+    const toggle=make("button","","secondary");toggle.type="button";toggle.id="fit-toggle";
+    const label=()=>{toggle.textContent=matches===filteredMatches?"숨긴 안내 "+hiddenCount+"건도 보기":"내 조건 기준으로 보기";};
     toggle.addEventListener("click",()=>{if(version!==renderVersion)return;matches=matches===filteredMatches?everything:filteredMatches;shown=0;el("guided-results").replaceChildren();label();describe();more();});
     label();el("guided-results-status").after(toggle);
    }
@@ -322,5 +322,5 @@ function initializeGuided() {
  });
  el("question-controls").disabled=false;showQuestion(false);
 }
-if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,regionResults};
+if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,fittedResults};
 if(typeof document!=="undefined") initializeGuided();

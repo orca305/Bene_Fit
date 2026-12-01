@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,regionResults}=require("../web/guided.js");
+const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,fittedResults}=require("../web/guided.js");
 const match=require("../web/app.js");
 const vault=require("../web/profile_crypto.js");
 async function main() {
@@ -81,7 +81,7 @@ async function main() {
   assert.deepEqual(local_bodies.map(row=>match.regionStatus(row,"대전광역시")),
    ["other","other","other","other","agency","agency","agency","agency","other","same","unknown"]);
   assert.ok(match.regionNote(local_bodies[4],"대전광역시").includes("이용 조건 확인 필요"));
-  assert.equal(match.splitByRegion(local_bodies.map(row=>({row})),"대전광역시").hidden.length,5);
+  assert.equal(match.splitByFit(local_bodies.map(row=>({row})),{region:"대전광역시"}).hidden.length,5);
   assert.equal(match.recordRegion({...local_bodies[0],source:"welfare-central"}),null);
   // Merged and renamed provinces, including answers saved before the change.
   for(const old of ["광주광역시","전라남도"]) {
@@ -91,25 +91,63 @@ async function main() {
   }
   assert.equal(match.regionStatus(local("g","강원도"),"강원특별자치도"),"same");
   assert.equal(match.normalizeRegion("constructor"),"constructor");
-  const split=match.splitByRegion(rows.map(row=>({row})),"대전광역시");
+  const split=match.splitByFit(rows.map(row=>({row})),{region:"대전광역시"});
   assert.deepEqual(split.hidden.map(x=>x.row.id),["away","resident","neighbors","govaway"]);assert.equal(split.shown.length+split.hidden.length,rows.length);
   assert.ok(match.regionNote(rows.find(row=>row.id==="away"),"대전광역시").includes("서울특별시"));
   assert.equal(match.regionNote(rows[0],"대전광역시"),null);
   // Other regions leave the list; lower-ranked candidates fill it without jumping the relevance order.
   const hits=["away","govaway","nation","home","corp","move"].map((record_id,i)=>({record_id,cosine:0.9-i*0.1}));
-  const filtered=regionResults(rows,{purpose:"housing",region:"대전광역시"},hits,3);
+  const filtered=fittedResults(rows,{purpose:"housing",region:"대전광역시"},hits,3);
   assert.deepEqual(filtered.matches.map(x=>x.row.id).sort(),["corp","home","nation"]);
-  assert.equal(filtered.hidden,2);
+  assert.deepEqual(filtered.hidden,{region:2,age:0});
   assert.deepEqual(filtered.all.map(x=>x.row.id).sort(),["away","govaway","nation"]);
   // A short list is filled with this region's programs from the same field only.
   const extra=[...rows,local("homehousing","대전광역시",{name:"주거 임대 지원"}),local("homeother","대전광역시",{name:"문화 행사",category:"문화"}),local("homemention","대전광역시",{name:"장학금",summary:"주거 임대 가정 우대",category:"주거"})];
-  const filled=regionResults(extra,{purpose:"housing",region:"대전광역시"},[{record_id:"nation",cosine:0.5}],5);
+  const filled=fittedResults(extra,{purpose:"housing",region:"대전광역시"},[{record_id:"nation",cosine:0.5}],5);
   assert.equal(filled.matches[0].row.id,"nation");
   assert.deepEqual(filled.matches.slice(1).map(x=>x.row.id),["homehousing"]);
   assert.ok(filled.matches.slice(1).every(x=>x.assessment==="확인 필요" && x.reasons[0]==="내 지역의 같은 분야 안내"));
-  assert.equal(regionResults(extra,{region:"대전광역시"},[],5).matches.length,0);
-  const open=regionResults(rows,{purpose:"housing"},hits,3);
-  assert.equal(open.hidden,0);assert.deepEqual(open.matches.map(x=>x.row.id),open.all.map(x=>x.row.id));
+  assert.equal(fittedResults(extra,{region:"대전광역시"},[],5).matches.length,0);
+  const open=fittedResults(rows,{purpose:"housing"},hits,3);
+  assert.deepEqual(open.hidden,{region:0,age:0});assert.deepEqual(open.matches.map(x=>x.row.id),open.all.map(x=>x.row.id));
+ }
+ {
+  // Stated limits: one window only.
+  for(const [text,window] of [["만 65세 이상 어르신",[65,120]],["19~39세 청년",[19,39]],["만 19세부터 39세까지",[19,39]],
+   ["19세 이상 39세 이하",[19,39]],["만 18세 이상 만 45세 미만",[18,44]],["40세 미만",[0,39]],["49세 초과",[50,120]],
+   ["19~39세 청년(19세~39세)",[19,39]],["65세 이상, 장애인은 65세 미만",null],["18세 이후 보호 종료",null],["3세대 가구",null],
+   ["2026년 지원",null],["연령 0~120세",null],["",null]]) assert.deepEqual(match.textAgeWindow(text),window,text);
+  const gov=(id,target,low,high,extra={})=>({id,source:"gov24",fields:{name:id,target,...extra},source_condition_codes:{JA0110:low,JA0111:high}});
+  const welfare=(id,target,life_stage)=>({id,source:"welfare-local",fields:{name:id,target,life_stage}});
+  assert.deepEqual(match.ageWindow(gov("elder","만 65세 이상 어르신",65,120)),[65,120]);
+  assert.deepEqual(match.ageWindow(gov("youth","19~39세 청년",19,39)),[19,39]);
+  assert.deepEqual(match.ageWindow(welfare("old","65세 이상","노년")),[65,120]);
+  assert.deepEqual(match.ageWindow(gov("steps","모두 충족 ○ 거주자 ○ 70세 이상",70,120)),[70,120]);
+  for(const row of [gov("code differs","만 65세 이상",18,120),gov("no code","만 65세 이상",null,null),
+   gov("family","5세 이하 아동의 부모",0,5),gov("alternative","65세 이상 또는 장애인",65,120),
+   gov("military","19~39세 청년, 제대군인은 가산",19,39),gov("military benefit","19~39세 청년",19,39,{benefit:"군 복무 기간 인정"}),
+   gov("groups","○ 장기요양 등급자 ○ 만성질환 어르신 (만 75세 이상)",75,120),
+   gov("early onset","만 60세 이상인 자(초로기 치매환자도 선정가능)",60,120),gov("no limit","65세 이상, 중증장애인(나이 제한 없음)",65,120),
+   gov("disabled too","65세 이상 어르신 및 장애인",65,120),gov("two benefits","거주자에게 생활비, 65세 이상인 자에게 수당",65,120),
+   gov("체육시설 이용요금 감면","65세 이상",65,120),welfare("stage differs","65세 이상","청년,노년"),
+   welfare("birth stage","19~39세","임신 · 출산"),welfare("no stage","65세 이상",undefined)])
+   assert.equal(match.ageWindow(row),null,row.id);
+  const elder=gov("elder","만 65세 이상 어르신",65,120),youth=gov("youth","19~39세 청년",19,39);
+  assert.deepEqual([30,63,64,80,undefined].map(age=>match.ageOutside(elder,age)),[true,true,false,false,false]);
+  assert.deepEqual([17,18,40,41].map(age=>match.ageOutside(youth,age)),[true,false,false,true]);
+  assert.equal(match.ageNote(elder,30),"나이 조건이 다른 안내 · 만 65세 이상");
+  assert.equal(match.ageNote(youth,70),"나이 조건이 다른 안내 · 만 19~39세");
+  assert.equal(match.ageNote(youth,30),null);
+  const home={id:"home",source:"welfare-local",fields:{name:"주거 임대 어르신",region:"대전광역시",target:"65세 이상",life_stage:"노년",category:"주거"}};
+  const away={id:"away",source:"welfare-local",fields:{name:"주거",region:"서울특별시",target:"65세 이상",life_stage:"노년"}};
+  const rows=[elder,youth,home,away],hits=rows.map((row,i)=>({record_id:row.id,cosine:0.9-i*0.1}));
+  const young=fittedResults(rows,{role:"self",purpose:"housing",region:"대전광역시",age:30},hits,4);
+  assert.deepEqual(young.matches.map(x=>x.row.id),["youth"]);
+  assert.deepEqual(young.hidden,{region:1,age:2});assert.equal(young.all.length,4);
+  assert.equal(match.hiddenLabel(young.hidden),"다른 지역 1건, 나이 조건 2건");
+  // Age is ignored where it is not the beneficiary's own: households and birth searches.
+  for(const input of [{role:"household",purpose:"housing",age:30},{role:"self",purpose:"birth",age:30}])
+   assert.deepEqual(fittedResults(rows,input,hits,4).hidden,{region:0,age:0});
  }
  const family={version:1,families:[{id:"child-1",answers:{role:"child",purpose:"birth",months:6}},{id:"parent-1",answers:{role:"parent",purpose:"elder",age:72}},
   {id:"self-1",answers:{role:"self",purpose:"housing",housingNeed:"rent",tenure:"monthly"}}]};

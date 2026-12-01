@@ -87,10 +87,83 @@ function regionNote(row, region) {
  const status=regionStatus(row,region);
  return {unknown:"지역 조건 확인 필요",moving:"다른 지역 · 이주·귀농 관련 안내",open:"다른 지역 · 거주지 조건 확인 필요",agency:"다른 지역 기관 · 이용 조건 확인 필요",other:"다른 지역 안내 · "+recordRegion(row)}[status]||null;
 }
-function splitByRegion(matches, region) {
- const shown=[],hidden=[];
- for(const item of matches) (regionStatus(item.row,region)==="other"?hidden:shown).push(item);
- return {shown,hidden};
+// Age exclusion needs two agreeing signals: one unambiguous limit in the wording and the source's own
+// age code (gov24) or life stage (welfare). Anything about families, alternatives or extensions stays.
+const AGE_RANGE = /(?<![\d.])(\d{1,3})\s*(?:세\s*)?(?:이상|부터)?\s*(?:~|∼|～|〜|-|–|,)?\s*(?:만\s*)?(?<![\d.])(\d{1,3})\s*세(?!대)\s*(이하|미만|까지)?/g;
+const AGE_BOUND = /(?<![\d.])(\d{1,3})\s*세(?!대)\s*(이상|부터|초과|이하|미만|까지)?/g;
+const AGE_FAMILY_PATTERN = /자녀|아동|영유아|부모|보호자|가족|가정|가구|세대|손자녀|출생|출산|임산|임신|양육|배우자|유족|부양/;
+const AGE_OPEN_PATTERN = /또는|이거나|혹은|누구나|(?:연령|나이)\s?(?:제한\s?(?:없|무)|무관|(?:에\s?)?상관)|예외|다만|단,|가산|연장|초로기|(?:자|사람)도\s?(?:선정|지원|신청|이용|참여)\s?가능|(?:및|또)\s?장애인|장애인\s?및/;
+const MILITARY_PATTERN = /군\s?복무|제대\s?군인|병역/;
+const LIST_ITEM = /[○❍●■□▶▸◦]|[①-⑨]|\((?:일반|신진)\)/g;
+const STAGE_AGES = {"영유아":[0,7],"아동":[6,12],"청소년":[9,24],"청년":[15,45],"중장년":[35,69],"노년":[55,120]};
+// The single [lowest, highest] age a text states, or null when it states none or more than one.
+function textAgeWindow(text) {
+ const found=new Set();let loose=false;
+ const rest=String(text).replace(AGE_RANGE,(all,low,high,tail)=>{
+  if(!/이상|부터|~|∼|～|〜|-|–/.test(all)) return all;
+  found.add(Number(low)+":"+(Number(high)-(tail==="미만"?1:0)));return " ";
+ });
+ for(const [,value,word] of rest.matchAll(AGE_BOUND)) {
+  const age=Number(value);
+  if(!word) loose=true;
+  else if(word==="이상"||word==="부터") found.add(age+":120");
+  else if(word==="초과") found.add((age+1)+":120");
+  else found.add("0:"+(word==="미만"?age-1:age));
+ }
+ if(loose || found.size!==1) return null;
+ const [low,high]=[...found][0].split(":").map(Number);
+ return low<=high && low<=120 && !(low===0 && high>=120)?[low,Math.min(high,120)]:null;
+}
+// When listed items open without any age wording, a limit may belong to only one of them.
+function separateGroups(part) {
+ const items=String(part||"").split(LIST_ITEM).map(x=>x.trim()).filter(x=>x.length>1);
+ return items.length>=2 && !/\d\s*세(?!대)|노인|어르신|청년|청소년|성인/.test(items[0]);
+}
+function ageWindow(row) {
+ const f=row.fields || {}, text=[f.name,f.summary,f.target,f.criteria].filter(Boolean).join(" ");
+ if(FEE_PATTERN.test(f.name||"") || AGE_FAMILY_PATTERN.test(text) || AGE_OPEN_PATTERN.test(text) ||
+    MILITARY_PATTERN.test(text+" "+(f.benefit||""))) return null;
+ const window=textAgeWindow(text);
+ if(!window) return null;
+ const rules=[f.target,f.criteria].filter(Boolean);
+ // Two recipient clauses usually mean separate benefits with separate limits.
+ if(rules.some(part=>/에게[\s\S]*에게/.test(part))) return null;
+ if(!/모두\s?(?:충족|해당|만족)/.test(rules.join(" ")) && rules.some(separateGroups)) return null;
+ const [low,high]=window;
+ if(row.source==="gov24") {
+  const codes=row.source_condition_codes || {};
+  const agrees=(code,value)=>code!==null && code!==undefined && code!=="" && Math.abs(Number(code)-value)<=1;
+  return (low===0 || agrees(codes.JA0110,low)) && (high===120 || agrees(codes.JA0111,high))?window:null;
+ }
+ const stages=String(f.life_stage||"").split(",").map(x=>x.trim()).filter(Boolean);
+ return stages.length && stages.every(x=>Object.hasOwn(STAGE_AGES,x) && STAGE_AGES[x][0]<=high && STAGE_AGES[x][1]>=low)?window:null;
+}
+// One year of slack covers the different ways programs count age.
+function ageOutside(row, age) {
+ if(!Number.isInteger(age)) return false;
+ const window=ageWindow(row);
+ return !!window && (age<window[0]-1 || age>window[1]+1);
+}
+function ageNote(row, age) {
+ if(!ageOutside(row,age)) return null;
+ const [low,high]=ageWindow(row);
+ return "나이 조건이 다른 안내 · 만 "+(low===0?high+"세 이하":high===120?low+"세 이상":low+"~"+high+"세");
+}
+// Why a candidate leaves the default list: "region", "age" or null. Only the person's own answers are used.
+function excludedBy(row, input={}) {
+ if(regionStatus(row,input.region)==="other") return "region";
+ return ageOutside(row,input.age)?"age":null;
+}
+function splitByFit(matches, input) {
+ const shown=[],hidden=[],counts={region:0,age:0};
+ for(const item of matches) {
+  const reason=excludedBy(item.row,input);
+  if(reason) {counts[reason]++;hidden.push(item);} else shown.push(item);
+ }
+ return {shown,hidden,counts};
+}
+function hiddenLabel(counts) {
+ return [counts.region&&"다른 지역 "+counts.region+"건",counts.age&&"나이 조건 "+counts.age+"건"].filter(Boolean).join(", ");
 }
 // Stricter than ranking: the field must appear in the program name itself.
 function namedForTopics(row, interests) {
@@ -239,8 +312,8 @@ function initializeRecommendations() {
    if(!response.ok) throw new Error("catalog");
    const payload=await response.json(),search=document.getElementById("personal-search");
    const all=search?searchCandidates(payload.records,profile,search.dataset.query,{scope:search.dataset.scope,source:search.dataset.source}):recommend(payload.records,profile);
-   const split=splitByRegion(all,profile.region);let ranked=split.shown;
-   const count=()=>{document.getElementById("recommend-count").textContent=ranked.length.toLocaleString()+"건의 관련 후보"+(ranked!==all && split.hidden.length?" · 다른 지역 "+split.hidden.length.toLocaleString()+"건 숨김":"");};
+   const split=splitByFit(all,profile);let ranked=split.shown;
+   const count=()=>{document.getElementById("recommend-count").textContent=ranked.length.toLocaleString()+"건의 관련 후보"+(ranked!==all && split.hidden.length?" · 숨김: "+hiddenLabel(split.counts):"");};
    count();
    status.textContent=ranked.length?"추천 이유를 확인한 뒤 공식 안내에서 세부 조건을 살펴보세요.":"현재 비교 가능한 정보와 관련된 후보를 찾지 못했어요. 관심 분야나 생활 정보를 추가하거나 직접 검색해 주세요.";
    let shown=0;
@@ -251,7 +324,7 @@ function initializeRecommendations() {
        e("span",row.detail_available?"상세 정보 있음":"상세 수집 대기","card-status"));
      const heading=e("h2"),link=e("a",f.name||"이름 미확인");
      link.href="/benefit?"+new URLSearchParams({id:row.id});heading.append(link);
-     const tags=e("div",undefined,"reasons"),note=regionNote(row,profile.region);for(const reason of [note,...reasons].filter(Boolean).slice(0,3)) tags.append(e("span",reason,"reason"));
+     const tags=e("div",undefined,"reasons"),notes=[regionNote(row,profile.region),ageNote(row,profile.age)];for(const reason of [...notes,...reasons].filter(Boolean).slice(0,3)) tags.append(e("span",reason,"reason"));
      card.append(top,heading,e("div",f.agency||"기관 미확인","meta"),e("p",f.summary||"설명 미확인"),tags,
        e("div","세부 소득·자산 기준 및 신청 가능 여부 확인 필요","recommend-info"));
      container.append(card);
@@ -261,7 +334,7 @@ function initializeRecommendations() {
    more.addEventListener("click",renderMore);renderMore();
    if(split.hidden.length) {
     const toggle=e("button","","secondary");toggle.type="button";
-    const label=()=>{toggle.textContent=ranked===all?"내 지역 기준으로 보기":"다른 지역 안내 "+split.hidden.length.toLocaleString()+"건도 보기";};
+    const label=()=>{toggle.textContent=ranked===all?"내 조건 기준으로 보기":"숨긴 안내 "+split.hidden.length.toLocaleString()+"건도 보기";};
     toggle.addEventListener("click",()=>{ranked=ranked===all?split.shown:all;shown=0;container.replaceChildren();label();count();renderMore();});
     label();status.after(toggle);
    }
@@ -269,5 +342,6 @@ function initializeRecommendations() {
  });
 }
 if(typeof module!=="undefined" && module.exports) module.exports={cleanProfile,rankCandidate,recommend,hasProfile,searchCandidates,
- REGIONS,normalizeRegion,recordRegion,regionStatus,regionNote,splitByRegion,namedForTopics};
+ REGIONS,normalizeRegion,recordRegion,regionStatus,regionNote,namedForTopics,
+ textAgeWindow,ageWindow,ageOutside,ageNote,excludedBy,splitByFit,hiddenLabel};
 if(typeof document!=="undefined") {initializeProfile();initializeRecommendations();}
