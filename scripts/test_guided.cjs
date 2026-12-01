@@ -149,6 +149,48 @@ async function main() {
   for(const input of [{role:"household",purpose:"housing",age:30},{role:"self",purpose:"birth",age:30}])
    assert.deepEqual(fittedResults(rows,input,hits,4).hidden,{region:0,age:0});
  }
+ {
+  // Districts narrow one province; anything uncertain stays visible.
+  const local=(id,district,target="주민",extra={})=>({id,source:"welfare-local",fields:{name:id,region:"대전광역시",district,target,...extra}});
+  const gov=(id,agency,target="주민",extra={})=>({id,source:"gov24",fields:{name:id,agency,target},...extra});
+  const rows=[local("mine","유성구"),local("theirs","중구"),local("province",undefined),local("office","대전광역시교육청"),
+   local("commute","중구","관내 사업장 소상공인"),local("student","중구","관내 고등학교 재학생"),local("both","중구","중구·유성구 주민"),
+   local("moving","중구","전입 예정자"),local("fee","중구","주민",{name:"체육시설 이용요금 감면"}),
+   gov("govtheirs","대전광역시 동구"),gov("govprovince","대전광역시"),
+   gov("corp","대전서구시설관리공단","서구 거주자",{org_type:"지방공기업",org_region:"대전광역시",org_places:["서구"]}),
+   gov("corpopen","대전서구문화원","누구든 신청",{org_type:"지방출자_출연기관",org_region:"대전광역시",org_places:["서구"]})];
+  assert.deepEqual(rows.map(row=>match.regionStatus(row,"대전광역시","유성구")),
+   ["same","other","same","same","nearby","nearby","same","moving","nearby","other","same","other","nearby"]);
+  assert.ok(rows.every(row=>match.regionStatus(row,"대전광역시")==="same"));
+  assert.ok(rows.every(row=>match.regionStatus(row,"대전광역시","강남구")==="same"));
+  assert.equal(match.regionNote(rows[1],"대전광역시","유성구"),"다른 지역 안내 · 대전광역시 중구");
+  assert.equal(match.regionNote(rows[4],"대전광역시","유성구"),"다른 시·군·구 · 이용 조건 확인 필요");
+  // District programs that reach past the district stay, labelled.
+  for(const [target,status] of [["대전시민","nearby"],["대전광역시민 대상","nearby"],["타 구민도 접종 가능","nearby"],["누구든지 구매 가능","nearby"],
+   ["관내 주민 누구나","other"],["중구 구민 누구나","other"],["중구 주민","other"],["타 시에서 전입한 세대","other"]])
+   assert.equal(match.regionStatus(local("w","중구",target),"대전광역시","유성구"),status,target);
+  // A longer word that ends like the district name is not a mention.
+  const near=(district,target)=>({id:"n",source:"welfare-local",fields:{name:"n",region:"경기도",district,target}});
+  assert.equal(match.regionStatus(near("남양주시","남양주시 주민"),"경기도","양주시"),"other");
+  assert.equal(match.regionStatus(near("남양주시","양주시·남양주시 주민"),"경기도","양주시"),"same");
+  assert.equal(match.regionStatus(local("walk","중구","이동구간 지원"),"대전광역시","동구"),"other");
+  // The same district name in another province is still another province.
+  assert.equal(match.regionStatus(rows[1],"서울특별시","중구"),"other");
+  // Merged districts in the data never exclude.
+  assert.equal(match.regionStatus({id:"old",source:"welfare-local",fields:{name:"old",region:"인천광역시",district:"중구"}},"인천광역시","영종구"),"same");
+  assert.equal(cleanAnswers({region:"대전광역시",district:"유성구"}).district,"유성구");
+  for(const input of [{district:"유성구"},{region:"서울특별시",district:"유성구"},{region:"세종특별자치시",district:"중구"},{region:"대전광역시",district:"constructor"}])
+   assert.ok(!Object.hasOwn(cleanAnswers(input),"district"));
+  assert.equal(cleanAnswers({purpose:"housing",region:"대전광역시",district:"서구"}).district,"서구");
+  assert.deepEqual(questions({region:"대전광역시"}).find(q=>q.key==="district").options.map(x=>x[0]),["대덕구","동구","서구","유성구","중구"]);
+  assert.ok(!questions({region:"세종특별자치시"}).some(q=>q.key==="district"));
+  assert.ok(!questions({}).some(q=>q.key==="district"));
+  assert.ok(!semanticParams({purpose:"housing",region:"대전광역시",district:"서구"}).toString().includes("district"));
+  const hits=rows.map((row,i)=>({record_id:row.id,cosine:0.9-i*0.01}));
+  const result=fittedResults(rows,{purpose:"housing",region:"대전광역시",district:"유성구"},hits,rows.length);
+  assert.deepEqual(result.hidden,{region:3,age:0});
+  assert.ok(result.matches.every(x=>!["theirs","govtheirs","corp"].includes(x.row.id)));
+ }
  const family={version:1,families:[{id:"child-1",answers:{role:"child",purpose:"birth",months:6}},{id:"parent-1",answers:{role:"parent",purpose:"elder",age:72}},
   {id:"self-1",answers:{role:"self",purpose:"housing",housingNeed:"rent",tenure:"monthly"}}]};
  const envelope=await vault.encrypt(family,"Synthetic-Family-Only-2026!");

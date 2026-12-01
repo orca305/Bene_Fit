@@ -1,5 +1,5 @@
 "use strict";
-const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rankCandidate,REGIONS,normalizeRegion,regionStatus,regionNote,namedForTopics,ageNote,excludedBy,splitByFit,hiddenLabel};
+const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rankCandidate,REGIONS,normalizeRegion,regionStatus,regionNote,namedForTopics,ageNote,excludedBy,splitByFit,hiddenLabel,DISTRICTS};
 const FAMILY_KEY="bene_fit_families_v1";
 const ROLES={self:"나",child:"자녀",parent:"부모님",household:"우리 가구"};
 const PURPOSES={birth:"출산·육아",elder:"부모님 생활·돌봄",housing:"주거 지원",living:"생활비",work:"취업·창업",medical:"건강·의료",education:"교육·장학"};
@@ -39,8 +39,9 @@ function cleanAnswers(input={}) {
   if(value!=="" && value!==null && value!==undefined && ["string","number"].includes(typeof value) &&
    Number.isInteger(Number(value)) && Number(value)>=min && Number(value)<=max) out[key]=Number(value);
  }
+ if(out.region && BFMatch.DISTRICTS[out.region].includes(input.district))out.district=input.district;
  if(out.purpose) {
-  const allowed=new Set(["role","purpose","region","age",...PURPOSE_FIELDS[out.purpose]]);
+  const allowed=new Set(["role","purpose","region","district","age",...PURPOSE_FIELDS[out.purpose]]);
   for(const key of Object.keys(out))if(!allowed.has(key))delete out[key];
  }
  if(out.role==="household" || out.purpose==="birth")delete out.age;
@@ -58,6 +59,7 @@ function questions(input={}) {
  {key:"role",title:"누구를 위한 혜택인가요?",why:"지원받을 사람을 구분합니다. 신청하는 본인의 정보를 가족에게 적용하지 않아요.",options:Object.entries(ROLES)},
  {key:"purpose",title:"어떤 도움이 필요한가요?",why:"찾는 지원 분야만 선택해도 후보를 볼 수 있어요. 가족관계나 경제 정보를 입력할 필요는 없습니다.",options:Object.entries(PURPOSES)},
  {key:"region",title:person+"의 거주 시도는 어디인가요?",why:"혜택을 찾는 대상의 거주 지역입니다. 부모님 혜택에 신청하는 자녀의 주소를 대신 넣지 않아요. 상세 주소는 받지 않습니다.",subject:a.role==="household"?"household":"beneficiary",options:GUIDED_REGIONS.map(x=>[x,x])}];
+ if(a.region && BFMatch.DISTRICTS[a.region].length)list.push({key:"district",title:person+"의 시·군·구는 어디인가요?",why:"같은 시·도 안의 다른 시·군·구 안내를 거르는 데만 사용해요. 상세 주소는 받지 않습니다.",subject:a.role==="household"?"household":"beneficiary",options:BFMatch.DISTRICTS[a.region].map(x=>[x,x])});
  if(a.purpose==="birth") {
   list.push({key:"stage",title:"출산 전인가요, 출산 후인가요?",why:"출산 전·후 관련 안내를 구분하는 데 사용해요. 정확한 출생일은 받지 않습니다.",options:[["expecting","임신 중·출산 예정"],["born","출산 후"]]});
   if(a.stage==="born") list.push({key:"months",title:"대상 아이는 생후 몇 개월인가요?",why:"아이의 월령을 바탕으로 관련 안내를 찾습니다. 보호자의 나이를 아이에게 적용하지 않아요.",max:240});
@@ -157,7 +159,7 @@ function fittedResults(rows,input,hits,size=20) {
   const topics=targetProfile(input).interests;
   for(const item of guidedCandidates(rows,input)) {
    if(matches.length>=size)break;
-   if(listed.has(item.row.id) || BFMatch.regionStatus(item.row,region)!=="same" ||
+   if(listed.has(item.row.id) || BFMatch.regionStatus(item.row,region,answers.district)!=="same" ||
       !BFMatch.namedForTopics(item.row,topics) || BFMatch.excludedBy(item.row,answers))continue;
    matches.push({...item,reasons:["내 지역의 같은 분야 안내",...item.reasons]});
   }
@@ -189,8 +191,10 @@ function initializeGuided() {
   if(value==="") delete answers[q.key];else answers[q.key]=q.options?value:Number(value);
   if(q.key==="role" && old!==answers.role) {const role=answers.role;answers=role?{role}:{};familyId=null;}
   if(q.key==="purpose" && old!==answers.purpose) {
-   const {role,purpose,region}=answers;answers=cleanAnswers({role,purpose,region});
+   const {role,purpose,region,district}=answers;answers=cleanAnswers({role,purpose,region,district});
   }
+  // District names repeat across provinces.
+  if(q.key==="region" && old!==answers.region) delete answers.district;
   if(q.key==="stage" && answers.stage!=="born") delete answers.months;
   if(q.key==="care" && answers.care!=="single") delete answers.recognized;
   answers=cleanAnswers(answers);return true;
@@ -201,7 +205,7 @@ function initializeGuided() {
   el("question-panel").classList.add("hidden");el("guided-output").classList.remove("hidden");
   const intentField=SEARCH_INTENT_FIELDS[answers.purpose];
   const intentLabel=intentField && DETAIL_OPTIONS[intentField].find(([value])=>value===answers[intentField])?.[1];
-  el("guided-summary").textContent=[ROLES[answers.role]||"대상 미선택",PURPOSES[answers.purpose],intentLabel,answers.region,query&&"검색어: "+query].filter(Boolean).join(" · ");
+  el("guided-summary").textContent=[ROLES[answers.role]||"대상 미선택",PURPOSES[answers.purpose],intentLabel,answers.region,answers.district,query&&"검색어: "+query].filter(Boolean).join(" · ");
   el("guided-results").replaceChildren();el("guided-more").classList.add("hidden");el("guided-results-status").textContent="관련 안내를 찾고 있어요.";
   el("fit-toggle")?.remove();
   try {
@@ -269,7 +273,7 @@ function initializeGuided() {
       });
       card.append(summaryButton,summaryOutput);
      }
-     const tags=make("div",undefined,"reasons"),notes=[BFMatch.regionNote(row,answers.region),BFMatch.ageNote(row,answers.age)];for(const reason of [...notes,...reasons].filter(Boolean).slice(0,3)) tags.append(make("span",reason,"reason"));card.append(tags);
+     const tags=make("div",undefined,"reasons"),notes=[BFMatch.regionNote(row,answers.region,answers.district),BFMatch.ageNote(row,answers.age)];for(const reason of [...notes,...reasons].filter(Boolean).slice(0,3)) tags.append(make("span",reason,"reason"));card.append(tags);
      const additional=make("button","선택 · 관련 질문 더 보기","secondary");additional.type="button";additional.addEventListener("click",()=>{index=Math.max(2,questions(answers).findIndex(q=>!["role","purpose"].includes(q.key)&&answers[q.key]===undefined));hideResults();showQuestion();});card.append(additional);
      el("guided-results").append(card);
     }

@@ -4,6 +4,34 @@ const NUMBER_LIMITS = {age:[0,120],household:[1,30],children:[0,20],income:[0,10
 const REGIONS = ["서울특별시","부산광역시","대구광역시","인천광역시","전남광주통합특별시","대전광역시","울산광역시","세종특별자치시","경기도","강원특별자치도","충청북도","충청남도","전북특별자치도","경상북도","경상남도","제주특별자치도"];
 // Earlier province names, including saved answers, map to the names used by the collected data.
 const REGION_ALIASES = {"광주광역시":"전남광주통합특별시","전라남도":"전남광주통합특별시","강원도":"강원특별자치도","전라북도":"전북특별자치도"};
+// Current districts as the collected data names them. Names absent here (merged districts, education
+// offices, placeholders) are never used to exclude anything.
+const DISTRICTS = Object.fromEntries(Object.entries({
+ "서울특별시":"강남구 강동구 강북구 강서구 관악구 광진구 구로구 금천구 노원구 도봉구 동대문구 동작구 마포구 서대문구 서초구 성동구 성북구 송파구 양천구 영등포구 용산구 은평구 종로구 중구 중랑구",
+ "부산광역시":"강서구 금정구 기장군 남구 동구 동래구 부산진구 북구 사상구 사하구 서구 수영구 연제구 영도구 중구 해운대구",
+ "대구광역시":"군위군 남구 달서구 달성군 동구 북구 서구 수성구 중구",
+ "인천광역시":"강화군 검단구 계양구 남동구 미추홀구 부평구 서해구 연수구 영종구 옹진군 제물포구",
+ "전남광주통합특별시":"강진군 고흥군 곡성군 광산구 광양시 구례군 나주시 남구 담양군 동구 목포시 무안군 보성군 북구 서구 순천시 신안군 여수시 영광군 영암군 완도군 장성군 장흥군 진도군 함평군 해남군 화순군",
+ "대전광역시":"대덕구 동구 서구 유성구 중구",
+ "울산광역시":"남구 동구 북구 울주군 중구",
+ "세종특별자치시":"",
+ "경기도":"가평군 고양시 과천시 광명시 광주시 구리시 군포시 김포시 남양주시 동두천시 부천시 성남시 수원시 시흥시 안산시 안성시 안양시 양주시 양평군 여주시 연천군 오산시 용인시 의왕시 의정부시 이천시 파주시 평택시 포천시 하남시 화성시",
+ "강원특별자치도":"강릉시 고성군 동해시 삼척시 속초시 양구군 양양군 영월군 원주시 인제군 정선군 철원군 춘천시 태백시 평창군 홍천군 화천군 횡성군",
+ "충청북도":"괴산군 단양군 보은군 영동군 옥천군 음성군 제천시 증평군 진천군 청주시 충주시",
+ "충청남도":"계룡시 공주시 금산군 논산시 당진시 보령시 부여군 서산시 서천군 아산시 예산군 천안시 청양군 태안군 홍성군",
+ "전북특별자치도":"고창군 군산시 김제시 남원시 무주군 부안군 순창군 완주군 익산시 임실군 장수군 전주시 정읍시 진안군",
+ "경상북도":"경산시 경주시 고령군 구미시 김천시 문경시 봉화군 상주시 성주군 안동시 영덕군 영양군 영주시 영천시 예천군 울릉군 울진군 의성군 청도군 청송군 칠곡군 포항시",
+ "경상남도":"거제시 거창군 고성군 김해시 남해군 밀양시 사천시 산청군 양산시 의령군 진주시 창녕군 창원시 통영시 하동군 함안군 함양군 합천군",
+ "제주특별자치도":"서귀포시 제주시"
+}).map(([region,names])=>[region,names.split(" ").filter(Boolean)]));
+// Within one province people also use neighbouring offices through work, school or business.
+const COMMUTE_PATTERN = /재직|재학|직장|근무|사업장|소재\s?(?:기업|업체|학교|대학|고등|중학|초등)/;
+// How a district program names residents of its whole province, e.g. 서울시민 or 경기도민.
+const PROVINCE_PEOPLE = Object.fromEntries(Object.entries({
+ "서울특별시":"서울","부산광역시":"부산","대구광역시":"대구","인천광역시":"인천","전남광주통합특별시":"전남|광주|전남광주통합특별",
+ "대전광역시":"대전","울산광역시":"울산","세종특별자치시":"세종","경기도":"경기","강원특별자치도":"강원|강원특별자치","충청북도":"충북|충청북",
+ "충청남도":"충남|충청남","전북특별자치도":"전북|전북특별자치","경상북도":"경북|경상북","경상남도":"경남|경상남","제주특별자치도":"제주|제주특별자치"
+}).map(([region,names])=>[region,new RegExp("(?:"+names+")(?:(?:특별시|광역시|시|도)?\\s?(?:시민|도민)|(?:특별|광역)시민)")]));
 // Wording that can open a program to people living elsewhere. A bare "전입" usually states a residence
 // requirement, so only plans to move count.
 const MOVING_PATTERN = /귀농|귀촌|귀어|(?:전입|이주)\s?(?:을\s?)?(?:예정|희망|계획|준비|하려|장려)/;
@@ -63,6 +91,23 @@ function recordRegion(row) {
  const owner=normalizeRegion(row.org_region);
  return REGIONS.includes(owner)?owner:null;
 }
+function recordDistrict(row) {
+ const region=recordRegion(row), f=row.fields || {};
+ if(!region) return null;
+ const words=String(f.agency||"").trim().split(/\s+/);
+ const found=row.source==="welfare-local"?f.district:
+  normalizeRegion(words[0])===region?words[1]:(row.org_places||[]).length===1?row.org_places[0]:null;
+ return DISTRICTS[region].includes(found)?found:null;
+}
+// A district name that is not merely the tail of a longer word, as in 남양주시 or 이동구간.
+function namesDistrict(text, district) { return new RegExp("(?:^|[^가-힣]|시|도)"+district).test(text); }
+// A district program that reaches past its district: province residents, other districts, or anyone
+// where no residence word sits next to it.
+function openBeyondDistrict(text, region) {
+ if(PROVINCE_PEOPLE[region].test(text) || /타\s?(?:구|시|군|지역)\s?(?:민|주민|거주자)?도/.test(text)) return true;
+ return [...text.matchAll(/누구(?:나|든지)/g)].some(found=>
+  !/구민|군민|시민|주민|거주|관내|주소/.test(text.slice(Math.max(0,found.index-15),found.index+12)));
+}
 // Whether an affiliated body's own wording limits the program to its area. Its name is ignored.
 function statesLocality(row) {
  const f=row.fields || {}, region=recordRegion(row);
@@ -72,20 +117,26 @@ function statesLocality(row) {
  return (row.org_places||[]).some(place=>body.includes(place) ||
   (place.length>2 && ["내","지역","관내"].some(word=>body.includes(place.slice(0,-1)+" "+word))));
 }
-function regionStatus(row, region) {
+function regionStatus(row, region, district) {
  const selected=normalizeRegion(region);
  if(!REGIONS.includes(selected)) return "unfiltered";
  const found=recordRegion(row);
  if(!found) return "unknown";
- if(found===selected) return "same";
+ const own=DISTRICTS[selected].includes(district)?district:null, theirs=recordDistrict(row);
+ if(found===selected && (!own || !theirs || theirs===own)) return "same";
  const f=row.fields || {}, body=[f.name,f.category,f.summary,f.target,f.criteria,f.benefit].filter(Boolean).join(" ");
  if(MOVING_PATTERN.test(body)) return "moving";
  if(NATIONWIDE_PATTERN.test(body)) return "open";
- return AGENCY_TYPES.includes(row.org_type) && (FEE_PATTERN.test(f.name||"") || !statesLocality(row))?"agency":"other";
+ const visitors=AGENCY_TYPES.includes(row.org_type) && (FEE_PATTERN.test(f.name||"") || !statesLocality(row));
+ if(found!==selected) return visitors?"agency":"other";
+ // Another district of the same province: fee discounts, commuters and wording naming this district stay.
+ if(namesDistrict(body,own)) return "same";
+ return visitors || FEE_PATTERN.test(f.name||"") || COMMUTE_PATTERN.test(body) || openBeyondDistrict(body,selected)?"nearby":"other";
 }
-function regionNote(row, region) {
- const status=regionStatus(row,region);
- return {unknown:"지역 조건 확인 필요",moving:"다른 지역 · 이주·귀농 관련 안내",open:"다른 지역 · 거주지 조건 확인 필요",agency:"다른 지역 기관 · 이용 조건 확인 필요",other:"다른 지역 안내 · "+recordRegion(row)}[status]||null;
+function regionNote(row, region, district) {
+ const status=regionStatus(row,region,district);
+ const place=[recordRegion(row),recordDistrict(row)].filter(Boolean).join(" ");
+ return {unknown:"지역 조건 확인 필요",moving:"다른 지역 · 이주·귀농 관련 안내",open:"다른 지역 · 거주지 조건 확인 필요",agency:"다른 지역 기관 · 이용 조건 확인 필요",nearby:"다른 시·군·구 · 이용 조건 확인 필요",other:"다른 지역 안내 · "+place}[status]||null;
 }
 // Age exclusion needs two agreeing signals: one unambiguous limit in the wording and the source's own
 // age code (gov24) or life stage (welfare). Anything about families, alternatives or extensions stays.
@@ -151,7 +202,7 @@ function ageNote(row, age) {
 }
 // Why a candidate leaves the default list: "region", "age" or null. Only the person's own answers are used.
 function excludedBy(row, input={}) {
- if(regionStatus(row,input.region)==="other") return "region";
+ if(regionStatus(row,input.region,input.district)==="other") return "region";
  return ageOutside(row,input.age)?"age":null;
 }
 function splitByFit(matches, input) {
@@ -343,5 +394,5 @@ function initializeRecommendations() {
 }
 if(typeof module!=="undefined" && module.exports) module.exports={cleanProfile,rankCandidate,recommend,hasProfile,searchCandidates,
  REGIONS,normalizeRegion,recordRegion,regionStatus,regionNote,namedForTopics,
- textAgeWindow,ageWindow,ageOutside,ageNote,excludedBy,splitByFit,hiddenLabel};
+ textAgeWindow,ageWindow,ageOutside,ageNote,excludedBy,splitByFit,hiddenLabel,DISTRICTS,recordDistrict};
 if(typeof document!=="undefined") {initializeProfile();initializeRecommendations();}

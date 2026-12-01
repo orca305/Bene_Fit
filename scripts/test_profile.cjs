@@ -45,6 +45,13 @@ async function main() {
  assert.ok(real.length>0 && real.every(x=>x.reasons.length>0 && x.score>0));
  assert.ok(real.some(x=>x.row.fields.name.includes("주거")));
  console.log("Profile validation, encrypted round trip, wrong password, tampering and ranking: PASS");
+ // Every collected district is selectable, apart from education offices, placeholders and merged names.
+ const {DISTRICTS,normalizeRegion}=require("../web/app.js");
+ const unlisted=new Set(records.filter(x=>x.source==="welfare-local" && x.fields.district).flatMap(x=>{
+  const region=normalizeRegion(x.fields.region),district=x.fields.district;
+  return DISTRICTS[region]?.includes(district) || /교육청$|^-$/.test(district)?[]:[region+" "+district];
+ }));
+ assert.deepEqual([...unlisted].sort(),["인천광역시 동구","인천광역시 중구"]);
  console.log("Real catalog matching: PASS; candidates="+real.length);
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
