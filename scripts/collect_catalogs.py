@@ -129,6 +129,18 @@ def compare(catalogs):
             "unmatched_welfare_candidates":welfare_only}
 
 
+def program_specs():
+    """Benefit program lists: source, endpoint, parameters, key name and paging names."""
+    specs = [("gov24-"+name,"https://api.odcloud.kr/api/gov24/v3/"+operation,
+              {"returnType":"JSON"},"GOV24_SERVICE_KEY","page","perPage","serviceKey")
+             for operation, name in (("serviceList","list"),("serviceDetail","detail"),("supportConditions","conditions"))]
+    return specs + [
+        ("welfare-central","B554287/NationalWelfareInformationsV001/NationalWelfarelistV001",
+         {"callTp":"L","srchKeyCode":"001"},"WELFARE_CENTRAL_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
+        ("welfare-local","B554287/LocalGovernmentWelfareInformations/LcgvWelfarelist",
+         {},"WELFARE_LOCAL_SERVICE_KEY","pageNo","numOfRows","serviceKey")]
+
+
 def details(catalogs):
     output = {}
     for source, base, operation, key, fields in (
@@ -191,15 +203,8 @@ def main():
                  "end":today.strftime("%Y.%m.%d"),
                  "created_at":dt.datetime.now(dt.timezone.utc).isoformat()}
         save(scope_path, scope)
-    specs = []
-    for operation, name in (("serviceList","list"),("serviceDetail","detail"),("supportConditions","conditions")):
-        specs.append(("gov24-"+name,"https://api.odcloud.kr/api/gov24/v3/"+operation,
-                      {"returnType":"JSON"},"GOV24_SERVICE_KEY","page","perPage","serviceKey"))
+    specs = program_specs()
     specs.extend([
-        ("welfare-central","B554287/NationalWelfareInformationsV001/NationalWelfarelistV001",
-         {"callTp":"L","srchKeyCode":"001"},"WELFARE_CENTRAL_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
-        ("welfare-local","B554287/LocalGovernmentWelfareInformations/LcgvWelfarelist",
-         {},"WELFARE_LOCAL_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
         ("myhome","1613000/HWSPR02/rsdtRcritNtcList",
          {},"MYHOME_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
         ("lh-notice","B552555/lhLeaseNoticeInfo1/lhLeaseNoticeInfo1",

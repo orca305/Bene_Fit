@@ -52,6 +52,7 @@ def native():
         fields=sync.chunks_for(record,doc)[0]
         kb.execute('CREATE TABLE chunks(id,document_id,field,start,end,text,retrieval_text,locator)')
         kb.execute('CREATE TABLE condition_groups(id,document_id,relation_evidence)')
+        kb.execute('CREATE TABLE documents(id,record_id,current)')
         before=db.execute("SELECT id FROM bene_fit.current_benefit_ver WHERE meta_json->>'id'=%s",(record_id,)).fetchone()[0]
         try:
             with db.transaction():

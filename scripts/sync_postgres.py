@@ -39,16 +39,21 @@ def pending(db, kb):
     return result
 
 
-def apply(db, kb, cat, rows):
+def apply(db, kb, cat, rows, allow_new=False):
     if not db.execute('SELECT pg_try_advisory_lock(661127,1)').fetchone()[0]:
         raise RuntimeError('Another embedding/snapshot writer is active')
     db.execute('LOCK TABLE bene_fit.benefit_ver IN SHARE ROW EXCLUSIVE MODE')
     secrets=[x for x in settings().values() if x]
     source_ids={x[0] for x in db.execute('SELECT old_rec_id FROM bene_fit.src_record WHERE old_rec_id IS NOT NULL')}
-    if any(row[1] not in source_ids for row in rows):
+    unknown={row[1] for row in rows if row[1] not in source_ids}
+    if unknown and not allow_new:
         raise ValueError('Unknown source IDs; this sync only appends existing programs')
     records={rid:json.loads(cat.execute('SELECT record FROM benefits WHERE id=?',(rid,)).fetchone()[0])
              for rid in {r[1] for r in rows}}
+    for rid in sorted(unknown):
+        insert(db,'benefit','id',(uid('program',rid),))
+        insert(db,'src_record','id,src_cd,ext_id,type_cd,benefit_id,old_rec_id',
+               (uid('record',rid),records[rid]['source'],records[rid]['source_id'],'program',uid('program',rid),rid))
     counts=Counter(records[row[1]]['source'] for row in rows)
     batch=digest(packed(sorted(x[0] for x in rows)))
     now=dt.datetime.now(dt.timezone.utc)
@@ -105,7 +110,26 @@ def apply(db, kb, cat, rows):
                         start,end=0,len(text)
                     insert(db,'rule_evidence','rule_node_id,rule_set_id,chunk_id,start_pos,end_pos,quote_cont',
                            (uid('condition',cid),uid('rules',group),chunk,start,end,text[start:end]))
+    if kb is not None:
+        reactivate(db,returned(db,kb))
     return verify(db)
+
+
+def returned(db, kb):
+    """Current documents whose stored version is no longer current: a source went back to earlier content."""
+    current={x[0] for x in db.execute('SELECT id::text FROM bene_fit.benefit_ver WHERE current_yn')}
+    return [(doc,rid) for doc,rid in kb.execute('SELECT id,record_id FROM documents WHERE current=1')
+            if str(uid('version',doc)) not in current]
+
+
+def reactivate(db, documents):
+    for doc,rid in documents:
+        db.execute('UPDATE bene_fit.benefit_ver SET current_yn=false WHERE benefit_id=%s AND current_yn',
+                   (uid('program',rid),))
+        # Stored versions are immutable: only the current flag moves. The verifier requires the catalog
+        # record to equal the stored one, including when it was first observed.
+        done=db.execute('UPDATE bene_fit.benefit_ver SET current_yn=true WHERE id=%s',(uid('version',doc),))
+        if done.rowcount!=1:raise ValueError('A current document has no stored version')
 
 
 def main():

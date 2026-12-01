@@ -19,6 +19,15 @@ def validate(item, service_id):
     return value
 
 
+def fetch_detail(source_name, service_id):
+    central=source_name=='welfare-central'
+    return collection.fetch(source_name+'-detail', service_id,
+        'B554287/'+('NationalWelfareInformationsV001/NationalWelfaredetailedV001' if central
+                    else 'LocalGovernmentWelfareInformations/LcgvWelfaredetailed'),
+        {'servId':service_id,'callTp':'D'} if central else {'servId':service_id},
+        'WELFARE_CENTRAL_SERVICE_KEY' if central else 'WELFARE_LOCAL_SERVICE_KEY')
+
+
 def collect_all(source_name='welfare-central'):
     if source_name not in ('welfare-central','welfare-local'):
         raise ValueError('Unknown welfare detail source')
@@ -36,11 +45,7 @@ def collect_all(source_name='welfare-central'):
     for index, service_id in enumerate(ids, 1):
         stop_reason = None
         try:
-            item = collection.fetch(source_name+'-detail', service_id,
-                'B554287/'+('NationalWelfareInformationsV001/NationalWelfaredetailedV001' if central
-                            else 'LocalGovernmentWelfareInformations/LcgvWelfaredetailed'),
-                {'servId':service_id,'callTp':'D'} if central else {'servId':service_id},
-                'WELFARE_CENTRAL_SERVICE_KEY' if central else 'WELFARE_LOCAL_SERVICE_KEY')
+            item = fetch_detail(source_name, service_id)
             value = validate(item, service_id)
             consecutive_errors = 0
             report["completed"] += 1

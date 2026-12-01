@@ -4,7 +4,7 @@
 
 ## 바로 이어갈 작업
 
-**방향(2026-12-01 사용자):** 목표는 흩어진 복지·주거·지원금 정보를 모아 사용자에게 해당하는 것만 보여 주는 서비스다. 개인정보는 서버 암호화 저장·새 혜택 알림으로 결정했다([SERVER_PROFILE_DESIGN.md](SERVER_PROFILE_DESIGN.md), 구현 전). 시도 거르기는 구현했다([REGION_FILTER.md](REGION_FILTER.md)). 지방 재단·공기업·교육청의 지역은 원문 기관 코드로 인식한다. 나이 거르기도 구현했다([AGE_FILTER.md](AGE_FILTER.md)). 시·군·구 거르기도 구현했다. 대상 특성과 거르기 정확도 점검이 남았다. 다음은 거르기 → 자동 갱신 → 인증 → 암호화 저장 → 알림 순서다. 공고 회차·청년 규칙 작업은 상세 자격 확인용으로 뒤에 둔다. 지인 테스트는 맨 마지막이다. 아래 항목들은 이전 계획·진행 기록이다.
+**방향(2026-12-01 사용자):** 목표는 흩어진 복지·주거·지원금 정보를 모아 사용자에게 해당하는 것만 보여 주는 서비스다. 개인정보는 서버 암호화 저장·새 혜택 알림으로 결정했다([SERVER_PROFILE_DESIGN.md](SERVER_PROFILE_DESIGN.md), 구현 전). 시도 거르기는 구현했다([REGION_FILTER.md](REGION_FILTER.md)). 지방 재단·공기업·교육청의 지역은 원문 기관 코드로 인식한다. 나이 거르기도 구현했다([AGE_FILTER.md](AGE_FILTER.md)). 시·군·구 거르기도 구현했다. 대상 특성과 거르기 정확도 점검이 남았다. 제도 갱신 도구는 만들었으나 실제 수집·운영 반영은 아직이다([DATA_REFRESH.md](DATA_REFRESH.md)). 다음은 거르기 → 자동 갱신 → 인증 → 암호화 저장 → 알림 순서다. 공고 회차·청년 규칙 작업은 상세 자격 확인용으로 뒤에 둔다. 지인 테스트는 맨 마지막이다. 아래 항목들은 이전 계획·진행 기록이다.
 
 **진행(2026-11-30):** 정정 이력 3개 차수를 확인하고 청년 경로 원문 검토 초안을 [NOTICE_YOUTH_PATH_REVIEW.md](NOTICE_YOUTH_PATH_REVIEW.md)에 기록했다. 원본·1차 PDF를 확보해 대조했다. 1차와 현재 PDF는 같은 파일이고 원본과는 3·5쪽의 오기만 다르다. 사실·질문 초안은 [YOUTH_PATH_RULE_DRAFT.md](YOUTH_PATH_RULE_DRAFT.md)와 config/youth_path_draft.json에 작성했다(test_youth_path_draft.py·.cjs). 남은 것은 자동차가액 산정 방식 확인, 질문 문구 검토, 첨부 적재·회차·검증기 설계다. 규칙·회차·DB는 변경하지 않았다. 새 PC에는 원본 PDF·추출문(`data/review/attachments/29fdd320…`)도 옮긴다. 아래 목록은 시작 시점의 계획이다.
 
@@ -66,6 +66,7 @@ docker compose -f compose.postgres.yaml -f compose.postgres.d-drive.yaml up -d
 | scripts/rule_packet.py | 현재 규칙·질문·근거·공고 검토 API 자료 |
 | scripts/prepare_rule_pilot.py | 기존 나이 상한 초안의 사실·질문 연결. 기본은 계획 출력 |
 | web/rules.js | 개인 답변의 브라우저 계산과 검토 화면 |
+| scripts/refresh_data.py | 제도 새 수집·병합·반영. 기본은 계획, `--confirm`만 운영 반영([DATA_REFRESH.md](DATA_REFRESH.md)) |
 | scripts/sync_postgres.py | 기존 제도의 새 원문 버전 증분 반영. 초기 importer 재실행 금지 |
 
 ## Git 외에 따로 옮길 자료

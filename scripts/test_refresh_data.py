@@ -1,0 +1,165 @@
+"""Refresh merge and file promotion guards; --native DATABASE rehearses on a restored copy.
+
+The native check simulates a new collection from the live files, so it makes no API requests. It builds
+staging folders under data/refresh, applies them inside rolled-back transactions and removes the folders.
+"""
+import contextlib
+import json
+import shutil
+import sys
+import tempfile
+from pathlib import Path
+
+import refresh_data as refresh
+
+
+def rows(*pairs):
+    return [{'id':i, 'text':text, 'views':views} for i, text, views in pairs]
+
+
+def unit():
+    old = rows(('a','1',1), ('b','1',1), ('c','1',1))
+    merged, change = refresh.merge_rows(old, rows(('d','1',1), ('b','2',5), ('a','1',9)), 'id', ('views',))
+    assert merged == rows(('a','1',1), ('b','2',5), ('c','1',1), ('d','1',1))
+    assert change == {'added':{'d'}, 'changed':{'b'}, 'missing':{'c'}}
+    for bad in (rows(('a','1',1), ('a','2',1)), rows(('','1',1))):
+        try: refresh.merge_rows(old, bad, 'id')
+        except ValueError: pass
+        else: raise AssertionError('Duplicate or empty IDs accepted')
+    for name in ('..', '20990101', '../20990101-000000'):
+        try: refresh.folder(name)
+        except ValueError: pass
+        else: raise AssertionError(name)
+    try: refresh.apply('20990101-000000', rehearse='bene_fit')
+    except ValueError as error: assert 'restorecheck' in str(error)
+    else: raise AssertionError('Rehearsal accepted the production database')
+    with tempfile.TemporaryDirectory() as temp:
+        base, live = Path(temp)/'batch', Path(temp)/'live'
+        def content(top, name):
+            path = top/name
+            return (path/'marker' if path.is_dir() else path).read_text()
+        for top, value in ((base/'root', 'new'), (live, 'old')):
+            for name in refresh.PROMOTED:
+                path = top/name
+                if not Path(name).suffix: path = path/'marker'
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(value)
+        moved = []
+        refresh.move_files(base, live, moved)
+        assert all(content(live, name) == 'new' and content(base/'previous', name) == 'old' for name in refresh.PROMOTED)
+        refresh.undo_moves(moved)
+        assert all(content(live, name) == 'old' and content(base/'root', name) == 'new' for name in refresh.PROMOTED)
+        shutil.rmtree(base/'root/data/conditions')
+        try: refresh.move_files(base, live, moved)
+        except RuntimeError: refresh.undo_moves(moved)
+        else: raise AssertionError('A missing built file was ignored')
+        assert all(content(live, name) == 'old' for name in refresh.PROMOTED)
+    print('Refresh merge, batch names, rehearsal guard and file promotion rollback: PASS')
+
+
+def simulate(batch, source_root, mutate):
+    """Write a fresh collection folder from existing files, as the network step would."""
+    fresh = refresh.folder(batch)/'fresh'
+    data = {name:refresh.load(source_root/'data/collection'/name/'catalog.json') for name in refresh.KEYS}
+    mutate(data)
+    summary = {'sources':{}}
+    for name, values in data.items():
+        refresh.write(fresh/name/'catalog.json', values)
+        refresh.write(fresh/name/'page-0001.json', {'params':{}, 'records':values,
+                      'result':{'status':'OK', 'checked_at':'2099-01-01T00:00:00+00:00'}})
+        summary['sources'][name] = {'status':'COMPLETE', 'rows':len(values)}
+    refresh.write(fresh/'summary.json', summary)
+
+
+def native(database):
+    import migrate_postgres
+    import sync_postgres
+    from pg_db import connect
+    batches = ['20990101-000000', '20990101-000001', '20990101-000002']
+    for batch in batches:
+        if refresh.folder(batch).exists(): raise RuntimeError(f'Remove the old test folder {batch} first')
+    live_before = refresh.live_state(refresh.ROOT)
+    picked = {}
+
+    def views(data):
+        for name, fields in refresh.VOLATILE.items():
+            for row in data[name][:200]:
+                row[fields[0]] = str(int(row.get(fields[0]) or 0)+1)
+
+    def content(data):
+        views(data)
+        local = data['welfare-local']
+        picked.update(changed_local=local[0]['servId'], missing_local=local[1]['servId'])
+        local[0] = local[0] | {'servDgst':local[0]['servDgst']+' (합성 변경)'}
+        del local[1]
+        local.append(local[2] | {'servId':'WLF99999999991', 'servNm':'합성 새 지자체 제도'})
+        detail = data['gov24-detail']
+        picked['changed_gov'] = detail[0]['서비스ID']
+        detail[0] = detail[0] | {'지원내용':str(detail[0].get('지원내용'))+' (합성 변경)'}
+        gone = data['gov24-list'][1]['서비스ID']
+        picked['missing_gov'] = gone
+        for name in ('gov24-list', 'gov24-detail', 'gov24-conditions'):
+            added = next(x for x in data[name] if x['서비스ID'] == data['gov24-list'][2]['서비스ID'])
+            data[name] = [x for x in data[name] if x['서비스ID'] != gone] + [added | {'서비스ID':'999999999999'}]
+
+    try:
+        simulate(batches[0], refresh.ROOT, views)
+        same = refresh.prepare(batches[0])
+        assert same['records']['added'] == same['records']['changed'] == same['records']['removed'] == 0, same['records']
+        plan = refresh.apply(batches[0], rehearse=database)
+        assert plan['new_versions'] == 0 and plan['verified'] == 'passed' and not plan['applied'], plan
+        print('View counts only: no new versions', flush=True)
+
+        simulate(batches[1], refresh.ROOT, content)
+        report = refresh.prepare(batches[1])
+        assert report['records'] == {'before':same['records']['before'], 'after':same['records']['before']+2,
+                                     'added':2, 'changed':2, 'removed':0}, report['records']
+        assert sorted(report['missing_records']) == sorted([
+            'gov24:'+picked['missing_gov'], 'welfare-local:'+picked['missing_local']]), report['missing_records']
+        assert refresh.apply(batches[1])['new_versions'] == 4
+        with connect(database=database) as db:
+            count = lambda: db.execute('SELECT (SELECT count(*) FROM bene_fit.benefit),(SELECT count(*) FROM bene_fit.benefit_ver)').fetchone()
+            before = count()
+        result = refresh.apply(batches[1], rehearse=database)
+        assert (result['new_programs'], result['new_versions'], result['missing_programs'], result['verified']) == (2, 4, 2, 'passed'), result
+        with connect(database=database) as db:
+            assert count() == before
+        print('Changed, added and missing programs verified and rolled back', flush=True)
+
+        # The source returns to exactly its earlier record: the stored version becomes current again.
+        # (A record that returns with a new view count is simply stored as another version.)
+        original = next(x for x in refresh.load(refresh.ROOT/'data/collection/welfare-local/catalog.json')
+                        if x['servId'] == picked['changed_local'])
+        def revert(data):
+            data['welfare-local'] = [original if x['servId'] == picked['changed_local'] else x
+                                     for x in data['welfare-local']]
+        staged = refresh.folder(batches[1])/'root'
+        simulate(batches[2], staged, revert)
+        assert refresh.prepare(batches[2], live_root=staged)['returned_versions'] == 1
+        with connect(database=database) as db, db.transaction(force_rollback=True):
+            record = 'welfare-local:'+picked['changed_local']
+            current = lambda: db.execute("""SELECT fld_json->>'summary' FROM bene_fit.current_benefit_ver
+                WHERE meta_json->>'id'=%s""", (record,)).fetchone()[0]
+            first = current()
+            for batch in batches[1:]:
+                paths = [refresh.folder(batch)/'root/data'/x for x in ('knowledge/knowledge.sqlite', 'normalized/catalog.sqlite')]
+                changes = [(m, n, p) for m in (sync_postgres, migrate_postgres) for n, p in zip(('KNOWLEDGE', 'CATALOG'), paths)]
+                with refresh.patched(*changes), contextlib.closing(migrate_postgres.source_db(paths[0])) as kb, \
+                        contextlib.closing(migrate_postgres.source_db(paths[1])) as cat:
+                    pending = sync_postgres.pending(db, kb)
+                    assert sync_postgres.apply(db, kb, cat, pending, allow_new=True)['status'] == 'passed'
+                if batch == batches[1]: assert current() != first
+                else: assert pending == [] and current() == first, [p[1] for p in pending][:5]
+        print('Reverted content reactivated its stored version', flush=True)
+        assert refresh.live_state(refresh.ROOT) == live_before
+    finally:
+        for batch in batches:
+            shutil.rmtree(refresh.folder(batch), ignore_errors=True)
+    print('Native refresh rehearsal with live files unchanged: PASS')
+
+
+if __name__ == '__main__':
+    sys.stdout.reconfigure(encoding='utf-8')
+    unit()
+    if '--native' in sys.argv:
+        native(sys.argv[sys.argv.index('--native')+1])
