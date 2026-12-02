@@ -141,14 +141,21 @@ def program_specs():
          {},"WELFARE_LOCAL_SERVICE_KEY","pageNo","numOfRows","serviceKey")]
 
 
+# LH notice kinds besides rentals (06): sale (05), housing welfare (13), newlywed-hope town (39).
+# Each is collected in its own folder (the page cache is keyed by parameters) and merged into lh-notice.
+LH_EXTRA_KINDS = ("05", "13", "39")
+LH_EXTRA_PREFIX = "lh-notice-"
+
+
 def notice_specs(scope):
     """Housing notice lists; LH takes a posting date range, kept in the scope so a run can resume."""
-    return [
-        ("myhome","1613000/HWSPR02/rsdtRcritNtcList",
-         {},"MYHOME_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
-        ("lh-notice","B552555/lhLeaseNoticeInfo1/lhLeaseNoticeInfo1",
-         {"UPP_AIS_TP_CD":"06","PAN_NT_ST_DT":scope["start"],"CLSG_DT":scope["end"]},
-         "LH_NOTICE_SERVICE_KEY","PAGE","PG_SZ","ServiceKey")]
+    def lh(source, kind):
+        return (source,"B552555/lhLeaseNoticeInfo1/lhLeaseNoticeInfo1",
+                {"UPP_AIS_TP_CD":kind,"PAN_NT_ST_DT":scope["start"],"CLSG_DT":scope["end"]},
+                "LH_NOTICE_SERVICE_KEY","PAGE","PG_SZ","ServiceKey")
+    return [("myhome","1613000/HWSPR02/rsdtRcritNtcList",
+             {},"MYHOME_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
+            lh("lh-notice","06")] + [lh(LH_EXTRA_PREFIX+kind, kind) for kind in LH_EXTRA_KINDS]
 
 
 def year_scope(today):

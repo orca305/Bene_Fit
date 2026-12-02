@@ -113,6 +113,23 @@ def collect_notices(fresh, summary):
         except RuntimeError as error:
             summary['notices'][spec[0]] = {'status':'INCOMPLETE', 'reason':str(error)}
         print(spec[0], summary['notices'][spec[0]].get('rows', 'incomplete'), flush=True)
+    merge_lh_kinds(fresh, summary['notices'])
+
+
+def merge_lh_kinds(fresh, notices):
+    """The other LH notice kinds join the rental list; one failed kind makes the whole LH list incomplete."""
+    extras = [name for name in notices if name.startswith(collection.LH_EXTRA_PREFIX)]
+    if notices.get('lh-notice', {}).get('status') != 'COMPLETE':
+        return
+    bad = [name for name in extras if notices[name].get('status') != 'COMPLETE']
+    if bad:
+        notices['lh-notice'] = {'status':'INCOMPLETE', 'reason':'LH kinds incomplete: ' + ', '.join(bad)}
+        return
+    rows = load(fresh/'lh-notice'/'catalog.json')
+    for name in extras:
+        rows += load(fresh/name/'catalog.json')
+    write(fresh/'lh-notice'/'catalog.json', rows)
+    notices['lh-notice'] = {**notices['lh-notice'], 'rows':len(rows), 'kinds':['06', *collection.LH_EXTRA_KINDS]}
 
 
 def differences(live, fresh):

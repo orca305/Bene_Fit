@@ -237,8 +237,26 @@ def native(database):
     print('Native refresh rehearsal with live files unchanged: PASS')
 
 
+def lh_kinds():
+    """Other LH notice kinds join the rental list; one incomplete kind keeps the whole LH list out."""
+    with tempfile.TemporaryDirectory() as folder:
+        fresh = Path(folder)
+        for name, items in (('lh-notice', [{'PAN_ID':'1'}]), ('lh-notice-05', [{'PAN_ID':'2'}]), ('lh-notice-13', []), ('lh-notice-39', [{'PAN_ID':'3'}])):
+            refresh.write(fresh/name/'catalog.json', items)
+        done = {'status':'COMPLETE', 'rows':1}
+        notices = {'myhome':done, 'lh-notice':done, 'lh-notice-05':done, 'lh-notice-13':done, 'lh-notice-39':done}
+        refresh.merge_lh_kinds(fresh, notices)
+        assert [r['PAN_ID'] for r in refresh.load(fresh/'lh-notice'/'catalog.json')] == ['1', '2', '3'] and notices['lh-notice']['rows'] == 3
+        refresh.write(fresh/'lh-notice'/'catalog.json', [{'PAN_ID':'1'}])
+        notices = {'lh-notice':done, 'lh-notice-05':{'status':'INCOMPLETE'}, 'lh-notice-13':done, 'lh-notice-39':done}
+        refresh.merge_lh_kinds(fresh, notices)
+        assert notices['lh-notice']['status'] == 'INCOMPLETE' and len(refresh.load(fresh/'lh-notice'/'catalog.json')) == 1
+    print('LH notice kinds merged only when every kind is complete: PASS')
+
+
 if __name__ == '__main__':
     sys.stdout.reconfigure(encoding='utf-8')
     unit()
+    lh_kinds()
     if '--native' in sys.argv:
         native(sys.argv[sys.argv.index('--native')+1])
