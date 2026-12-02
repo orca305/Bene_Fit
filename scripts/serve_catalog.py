@@ -24,7 +24,7 @@ WEB = Path(__file__).resolve().parents[1] / 'web'
 REFRESH_STATUS = Path(__file__).resolve().parents[1] / 'data/refresh/last-run.json'
 # The daily run can start late, so only two missed days count as stale.
 STALE_AFTER = dt.timedelta(hours=48)
-SEMANTIC_PURPOSES = {'birth':'출산 육아 양육 지원', 'elder':'노인 부모님 생활 돌봄 지원',
+SEMANTIC_PURPOSES = {'birth':'출산 육아 양육 지원', 'elder':'생활 돌봄 요양 지원',
     'housing':'주거 임대 보증금 지원', 'living':'생활비 생계 지원', 'work':'취업 창업 지원',
     'medical':'건강 의료비 지원', 'education':'교육 장학금 지원'}
 SEMANTIC_INTENTS = {

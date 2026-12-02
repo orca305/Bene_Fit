@@ -175,6 +175,7 @@ function updateAnswers(answers,key,value) {
 }
 // Split candidates into this region's programs, central ones, ones whose region needs checking and hidden ones.
 // Everything runs in the browser; the person's answers apply to every list, the region only to the first.
+const housingLink=region=>"/housing"+(region?"#region="+encodeURIComponent(region):"");
 function listResults(rows,input,hits,query="") {
  const answers=cleanAnswers(input),region=answers.region;
  const found=hits?semanticCandidates(rows,input,hits):guidedCandidates(rows,input,query);
@@ -447,6 +448,11 @@ function initializeGuided() {
  function drawResults() {
   const parts=[],region=answers.region;
   el("guided-results-status").textContent=note;
+  if(answers.purpose==="housing") {
+   // The region goes in the URL hash, which the browser never sends to the server.
+   const link=make("a","모집 중인 임대 공고 보기"+(region?" ("+SHORT_REGIONS[region]+")":""),"link-button");
+   link.href=housingLink(region);parts.push(link);
+  }
   if(region)parts.push(section("local",SHORT_REGIONS[region]+(answers.district?" "+answers.district:"")+"에서 받는 안내","우리 지역 안내 더 보기"));
   else {
    const hint=make("div",undefined,"region-hint");
@@ -504,5 +510,5 @@ function initializeGuided() {
  const linked=/^#family=([a-zA-Z0-9-]{1,80})$/.exec(location.hash);
  if(linked) {wanted=linked[1];history.replaceState(null,"",location.pathname+location.search);openFamily();}
 }
-if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,applyPassed,timingTag,conditions,saveFamily,familySummary,applyFamily};
+if(typeof module!=="undefined"&&module.exports) module.exports={housingLink,cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,applyPassed,timingTag,conditions,saveFamily,familySummary,applyFamily};
 if(typeof document!=="undefined") initializeGuided();
