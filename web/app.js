@@ -398,6 +398,8 @@ function otherGroup(row, groups) {
 // Why a candidate leaves the default list: "region", "age", "stage", "group" or null. Only the person's own
 // answers are used.
 function excludedBy(row, input={}) {
+ // Not seen in its source list for weeks: kept out of the main lists, back when the source lists it again.
+ if(row.source_gone) return "gone";
  if(regionStatus(row,input.region,input.district)==="other") return "region";
  if(ageOutside(row,input.age,input.role)) return "age";
  if(stageOutside(row,input.educationStage)) return "stage";
@@ -412,7 +414,7 @@ function splitByFit(matches, input) {
  return {shown,hidden,counts};
 }
 function hiddenLabel(counts) {
- return [counts.region&&"다른 지역 "+counts.region+"건",counts.age&&"나이 조건 "+counts.age+"건",counts.stage&&"교육 단계 "+counts.stage+"건",counts.group&&"다른 대상 "+counts.group+"건"].filter(Boolean).join(", ");
+ return [counts.gone&&"원본에서 사라진 안내 "+counts.gone+"건",counts.region&&"다른 지역 "+counts.region+"건",counts.age&&"나이 조건 "+counts.age+"건",counts.stage&&"교육 단계 "+counts.stage+"건",counts.group&&"다른 대상 "+counts.group+"건"].filter(Boolean).join(", ");
 }
 // Stricter than ranking: the field must appear in the program name itself.
 function namedForTopics(row, interests) {

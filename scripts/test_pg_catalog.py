@@ -57,6 +57,12 @@ def main():
                 'source_condition_codes':{k:v for k,v in row.get('source_condition_codes',{}).items() if k in ('JA0110','JA0111')}})
         owners={row['id']:{k:row.pop(k) for k in ('org_type','org_region','org_places')} for row in actual if 'org_type' in row}
         assert {row['id'] for row in actual if row.pop('source_missing',False)}==gone
+        from deadlines import catalog_fields
+        # Derived fields: the single dated period, and programs unseen for weeks (none right after a refresh).
+        for row in actual:
+            derived=catalog_fields(original[row['id']]['fields'].get('deadline'))
+            assert {k:row.pop(k) for k in ('apply_start','apply_end','apply_kind','apply_text') if k in row}==derived
+            assert not row.pop('source_gone',False) or row['id'] in gone
         assert actual==expected
         assert owners
         for rid,owner in owners.items():

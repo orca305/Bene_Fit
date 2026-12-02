@@ -19,6 +19,7 @@ from catalog import OUTPUT, norm
 from guided_ui import guided_body, family_body
 from pg_db import connect as pg_connect, wait_for_database
 from pg_catalog import records as pg_records, coverage as pg_coverage
+from deadlines import catalog_fields
 WEB = Path(__file__).resolve().parents[1] / 'web'
 REFRESH_STATUS = Path(__file__).resolve().parents[1] / 'data/refresh/last-run.json'
 # The daily run can start late, so only two missed days count as stale.
@@ -68,6 +69,26 @@ def semantic_query(params):
     terms=SEMANTIC_INTENTS.get(purpose,{}).get(intent,SEMANTIC_PURPOSES.get(purpose,''))
     return ' '.join(filter(None,[query,terms]))
 
+def local_request(handler):
+    """Admin pages answer only a browser on this PC that addressed the server directly."""
+    host=(handler.headers.get('Host') or '').rsplit(':',1)[0].strip('[]').lower()
+    proxied=any(handler.headers.get(name) for name in ('X-Forwarded-For','Forwarded','X-Real-IP'))
+    return handler.client_address[0] in ('127.0.0.1','::1') and host in ('127.0.0.1','localhost','::1') and not proxied
+
+
+HOUSING_BODY='''<h1>임대 공고</h1><p class="lead">LH·마이홈에서 수집한 임대주택 공고예요. 고른 지역은 이 화면에서만 쓰고 서버로 보내지 않아요.</p>
+<form class="search-form housing-filter"><div><label for="housing-region">지역</label><select id="housing-region"><option value="">전체 지역</option></select></div>
+<div><label for="housing-kind">공급 유형</label><select id="housing-kind"><option value="">전체 유형</option></select></div>
+<div><label class="storage-option"><input type="checkbox" id="housing-ended"><span>마감된 공고도 보기</span></label></div></form>
+<p class="note" id="housing-note" role="status">공고를 불러오는 중이에요.</p>
+<div class="count"><strong id="housing-count"></strong></div><div id="housing-list"><div id="housing-results" class="grid"></div></div>
+<script src="/housing.js" defer></script>'''
+
+HOUSING_DETAIL_BODY='''<a href="/housing">공고 목록</a><div id="housing-detail"><p role="status">공고를 불러오는 중이에요.</p></div><script src="/housing.js" defer></script>'''
+
+ADMIN_BODY='''<h1>관리자</h1><p class="lead">새벽 자동 갱신이 무엇을 가져오고 바꿨는지 확인하는 화면이에요. 이 PC에서만 열려요.</p>
+<div id="admin-root"><p role="status">불러오는 중이에요.</p></div><script src="/admin.js" defer></script>'''
+
 SOURCES = {"gov24":"정부24", "welfare-central":"복지로 중앙부처", "welfare-local":"복지로 지자체"}
 LABELS = {"summary":"제도 소개","target":"지원 대상","criteria":"선정 기준","benefit":"지원 내용",
           "application":"신청 방법","documents":"구비 서류","deadline":"신청 기한",
@@ -94,7 +115,7 @@ def safe_link(url, label, button=False):
 
 def layout(title, body, active="/", wide=False):
     nav = ""
-    for path,label in (("/", "혜택 찾기"), ("/account", "계정")):
+    for path,label in (("/", "혜택 찾기"), ("/housing", "주택 공고"), ("/account", "계정")):
         current = ' class="active" aria-current="page"' if active == path else ""
         nav += f'<a href="{path}"{current}>{label}</a>'
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
@@ -217,7 +238,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.auth and auth_web.get(self,self.auth,layout,parsed.path,parsed.query):
                 return
             params=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=12)
-            if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/family.js","/progress.js","/rules.js"):
+            if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/family.js","/progress.js","/rules.js","/housing.js") or (parsed.path=="/admin.js" and local_request(self)):
                 content_type = "text/css; charset=utf-8" if parsed.path.endswith(".css") else "text/javascript; charset=utf-8"
                 return self.respond(200,(WEB/parsed.path[1:]).read_text(encoding="utf-8-sig"),content_type)
             if parsed.path == '/progress':
@@ -232,6 +253,28 @@ class Handler(BaseHTTPRequestHandler):
 <p>페이지는 5초마다 갱신됩니다. 창을 닫아도 생성은 계속됩니다. 유사도 검색은 자격 충족 판정이 아닙니다.</p>
 <a href="/">혜택 검색으로 이동</a><script src="/progress.js" defer></script>'''
                 return self.respond(200,layout('데이터 준비 과정',body))
+            if parsed.path == '/housing/notice':
+                return self.respond(200,layout('공고 상세',HOUSING_DETAIL_BODY,'/housing'))
+            if parsed.path == '/housing':
+                return self.respond(200,layout('주택 공고',HOUSING_BODY,'/housing'))
+            if parsed.path == '/admin' or parsed.path == '/api/admin':
+                # Operator pages: this machine only, and never behind a proxy that would hide the real caller.
+                if not local_request(self):
+                    return self.respond(404,layout("찾을 수 없음","<h1>페이지를 찾을 수 없습니다.</h1><a href='/'>혜택 검색</a>"))
+                if parsed.path == '/admin':
+                    return self.respond(200,layout('관리자',ADMIN_BODY,'/admin'))
+                import admin_data
+                with pg_connect() as admin_db:
+                    try:
+                        import pg_embeddings
+                        coverage=pg_coverage()
+                    except (ImportError,psycopg.Error):
+                        coverage=None
+                    return self.respond(200,json.dumps(admin_data.overview(admin_db,coverage),ensure_ascii=False,default=str),'application/json; charset=utf-8')
+            if parsed.path == '/api/housing':
+                import housing_list
+                with pg_connect() as housing_db:
+                    return self.respond(200,json.dumps(housing_list.listing(housing_db),ensure_ascii=False),'application/json; charset=utf-8')
             if parsed.path == '/api/refresh-status':
                 return self.respond(200,json.dumps(refresh_status()),'application/json; charset=utf-8')
             if parsed.path == '/api/embedding-status':
@@ -281,15 +324,18 @@ class Handler(BaseHTTPRequestHandler):
                     records=[]
                     fields=("name","agency","category","summary","target","criteria","benefit","region","district","life_stage")
                     rows=pg_records(db) if self.use_postgres else (json.loads(raw) for raw, in db.execute("SELECT record FROM benefits ORDER BY id"))
-                    owners,gone={},set()
+                    owners,gone,long_gone={},set(),set()
                     if self.use_postgres:
-                        from pg_catalog import org_regions,org_rows,missing_ids
+                        from pg_catalog import org_regions,org_rows,missing_ids,gone_ids
                         from profile_ui import REGIONS
                         owners=org_regions(org_rows(db),REGIONS)
                         gone=missing_ids(db)
+                        long_gone=gone_ids(db)
                     for row in rows:
                         records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} | owners.get(row.get("id"),{}) |
                             ({"source_missing":True} if row.get("id") in gone else {}) |
+                            ({"source_gone":True} if row.get("id") in long_gone else {}) |
+                            catalog_fields(row["fields"].get("deadline")) |
                             {"fields":{k:v for k,v in row["fields"].items() if k in fields},
                              "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})
                     return self.respond(200,json.dumps({"records":records},ensure_ascii=False),"application/json; charset=utf-8")

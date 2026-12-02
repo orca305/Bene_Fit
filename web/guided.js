@@ -2,7 +2,7 @@
 const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rankCandidate,REGIONS,normalizeRegion,regionStatus,regionNote,namedForTopics,ageNote,situationFit,programTwins,TARGET_GROUPS,excludedBy,splitByFit,hiddenLabel,DISTRICTS,recordRegion,recordDistrict};
 const FAMILY_KEY="bene_fit_families_v1";
 const ROLES={self:"나",child:"자녀",parent:"부모님",household:"우리 가구"};
-const PURPOSES={birth:"출산·육아",elder:"부모님 생활·돌봄",housing:"주거 지원",living:"생활비",work:"취업·창업",medical:"건강·의료",education:"교육·장학"};
+const PURPOSES={birth:"출산·육아",elder:"생활·돌봄",housing:"주거 지원",living:"생활비",work:"취업·창업",medical:"건강·의료",education:"교육·장학"};
 const SEARCH_INTENT_FIELDS={housing:"housingNeed",living:"livingNeed"};
 const DETAIL_OPTIONS={
  housingNeed:[["rent","월세·주거비"],["deposit","보증금·전세자금"],["public","공공임대·주택 공급"],["repair","집수리·주거 환경"],["other","기타"]],
@@ -210,9 +210,31 @@ function listResults(rows,input,hits,query="") {
  }
  // The selected district's own programs come first; relevance order is kept otherwise.
  if(answers.district)lists.local.sort((a,b)=>(BFMatch.recordDistrict(b.row)===answers.district)-(BFMatch.recordDistrict(a.row)===answers.district));
+ // Programs whose single dated application period is over go last, in their own order; nothing is dropped.
+ for(const name of ["local","national","other"]) {
+  const today=todayKst();
+  lists[name]=[...lists[name].filter(item=>!applyPassed(item.row,today)),...lists[name].filter(item=>applyPassed(item.row,today))];
+ }
  // Hidden ones keep their real number so the button does not understate them.
  for(const name of ["local","national","other"])lists[name]=lists[name].slice(0,LIST_LIMIT);
  return lists;
+}
+// A single dated application period that ended. Free-text deadlines are not read, so this is only a hint.
+const todayKst=()=>new Date(Date.now()+9*3600*1000).toISOString().slice(0,10);
+const applyPassed=(row,today=todayKst())=>Boolean(row.apply_end) && row.apply_end<today;
+// When to apply, from fields the server read out of the free-text deadline. A date range is this year's
+// period as written by the source, so it is worded as a period, not as "open now".
+function timingTag(row,today=todayKst()) {
+ const short=value=>value.slice(2).replace(/-/g,".");
+ if(row.apply_end) {
+  if(row.apply_end<today)return {text:"신청 기간 지남 · "+short(row.apply_end)+" 종료",kind:"passed"};
+  if(row.apply_start>today)return {text:"신청 기간 "+short(row.apply_start)+" ~ "+short(row.apply_end),kind:"soon"};
+  return {text:"신청 기간 ~"+short(row.apply_end)+"까지",kind:"open"};
+ }
+ if(row.apply_kind==="always")return {text:"상시 신청",kind:"always"};
+ if(row.apply_kind==="none")return {text:"별도 신청 없음",kind:"always"};
+ if(row.apply_kind==="cycle" && row.apply_text)return {text:"신청 시기 "+row.apply_text,kind:"cycle"};
+ return null;
 }
 // The label on a card: where it applies, or why it needs a second look.
 function cardTags(row,list,input) {
@@ -226,13 +248,13 @@ function cardTags(row,list,input) {
  const age=BFMatch.ageNote(row,answers.age,answers.role);
  if(list==="hidden") {
   const reason=BFMatch.excludedBy(row,answers);
-  const notes={region:BFMatch.regionNote(row,answers.region,answers.district),age,stage:"다른 교육 단계 안내",group:"다른 대상 안내"};
+  const notes={gone:"원본 목록에서 오래 확인되지 않은 안내",region:BFMatch.regionNote(row,answers.region,answers.district),age,stage:"다른 교육 단계 안내",group:"다른 대상 안내"};
   return [notes[reason]].filter(Boolean);
  }
  const known=BFMatch.recordRegion(row);
  return [BFMatch.regionNote(row,answers.region,answers.district)||(!answers.region && known?SHORT_REGIONS[known]:"지역 조건 확인 필요")];
 }
-const TILE_LABELS={housing:"주거",living:"생활비",birth:"출산·육아",work:"취업·창업",medical:"건강·의료",education:"교육·장학",elder:"부모님 돌봄"};
+const TILE_LABELS={housing:"주거",living:"생활비",birth:"출산·육아",work:"취업·창업",medical:"건강·의료",education:"교육·장학",elder:"돌봄"};
 const CHIP_LABELS={groups:"해당 상황",role:"대상",region:"지역",district:"시·군·구",age:"나이",housingNeed:"필요한 도움",tenure:"거주 형태",livingNeed:"필요한 도움",workNeed:"필요한 도움",workState:"활동 상황",medicalNeed:"필요한 도움",educationStage:"교육 단계",educationNeed:"필요한 도움",need:"필요한 도움",cohabitation:"함께 사는 형태",stage:"출산 전·후",months:"생후 개월 수",order:"몇째 자녀",children:"자녀 수",care:"양육 상황",recognized:"한부모 인정"};
 // Shown as empty chips when missing; the rest appear under "add a condition".
 const CORE_FIELDS=["groups","role","region","district","age","housingNeed","livingNeed","workNeed","medicalNeed","educationNeed","need","stage"];
@@ -380,6 +402,8 @@ function initializeGuided() {
   const fit=list==="hidden"?null:BFMatch.situationFit(row,answers).label;
   if(fit)tags.append(make("span",fit,"card-tag fit"));
   if(row.source_missing)tags.append(make("span","원본에서 확인 안 됨","card-tag missing"));
+  const timing=timingTag(row);
+  if(timing)tags.append(make("span",timing.text,"card-tag timing "+timing.kind));
   const head=make("h3"),link=make("a",f.name||"제도 안내");link.href="/benefit?"+new URLSearchParams({id:row.id});head.append(link);
   node.append(tags,head,make("p",f.summary||f.benefit||"설명 미확인","card-summary"),make("div",f.agency||"기관 미확인","meta"));
   for(const other of item.also||[]) {
@@ -480,5 +504,5 @@ function initializeGuided() {
  const linked=/^#family=([a-zA-Z0-9-]{1,80})$/.exec(location.hash);
  if(linked) {wanted=linked[1];history.replaceState(null,"",location.pathname+location.search);openFamily();}
 }
-if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions,saveFamily,familySummary,applyFamily};
+if(typeof module!=="undefined"&&module.exports) module.exports={cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,applyPassed,timingTag,conditions,saveFamily,familySummary,applyFamily};
 if(typeof document!=="undefined") initializeGuided();

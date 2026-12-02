@@ -19,6 +19,15 @@ def missing_ids(db):
         WHERE type_cd='program' AND presence_stat_cd='missing'""")}
 
 
+GONE_AFTER_DAYS = 14
+
+
+def gone_ids(db, days=GONE_AFTER_DAYS):
+    """Missing programs not seen for this many days. Search moves them to the hidden list; they come back if seen again."""
+    return {x[0] for x in db.execute("""SELECT old_rec_id FROM bene_fit.src_record
+        WHERE type_cd='program' AND presence_stat_cd='missing' AND last_seen_dttm < now() - make_interval(days => %s)""", (days,))}
+
+
 GOVERNMENT_TYPES = ('시군구','광역시도')
 # Bodies run by a local government. They share its organisation code in the source.
 AFFILIATED_TYPES = ('지방출자_출연기관','지방공기업')

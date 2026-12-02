@@ -6,7 +6,7 @@ import tempfile
 import threading
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 import embedding_search
@@ -53,6 +53,16 @@ def main():
             assert "text/css" in get("/styles.css")[2]["Content-Type"]
             assert "text/javascript" in get("/app.js")[2]["Content-Type"]
             assert get("/profile_crypto.js")[0]==200
+            assert get("/housing.js")[0]==200 and get("/housing")[0]==200 and 'id="housing-list"' in get("/housing")[1]
+            assert get("/admin")[0]==200 and get("/admin.js")[0]==200 and 'id="admin-root"' in get("/admin")[1]
+            # Operator pages disappear behind a proxy header; the public pages do not.
+            for path in ("/admin","/admin.js","/api/admin"):
+                try:
+                    urlopen(Request(base+path,headers={"X-Forwarded-For":"203.0.113.9"}),timeout=5)
+                    raise AssertionError(path)
+                except HTTPError as error:
+                    assert error.code==404
+            assert 'href="/admin"' not in get("/")[1]
             status,payload,_=get("/api/catalog")
             assert status==200 and len(json.loads(payload)["records"])==25
             assert all("income" not in r for r in json.loads(payload)["records"])
