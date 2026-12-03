@@ -234,10 +234,13 @@ function listResults(rows,input,hits,query="") {
  }
  // The selected district's own programs come first; relevance order is kept otherwise.
  if(answers.district)lists.local.sort((a,b)=>needList(answers.district).includes(BFMatch.recordDistrict(b.row))-needList(answers.district).includes(BFMatch.recordDistrict(a.row)));
- // Programs whose single dated application period is over go last, in their own order; nothing is dropped.
+ // Programs whose single dated application period is over are set apart, not dropped: a date read from the
+ // text can be last year's round of a program that comes back, so the person can still open them.
+ lists.passed=[];
+ const today=todayKst();
  for(const name of ["local","national","other"]) {
-  const today=todayKst();
-  lists[name]=[...lists[name].filter(item=>!applyPassed(item.row,today)),...lists[name].filter(item=>applyPassed(item.row,today))];
+  lists.passed.push(...lists[name].filter(item=>applyPassed(item.row,today)).map(item=>({...item,origin:name})));
+  lists[name]=lists[name].filter(item=>!applyPassed(item.row,today));
  }
  // Hidden ones keep their real number so the button does not understate them.
  for(const name of ["local","national","other"])lists[name]=lists[name].slice(0,LIST_LIMIT);
@@ -325,7 +328,7 @@ function initializeGuided() {
  const el=id=>document.getElementById(id),make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined) node.textContent=text;if(cls) node.className=cls;return node;};
  const button=(text,cls,action)=>{const node=make("button",text,cls);node.type="button";node.addEventListener("click",action);return node;};
  let answers={},query=root.dataset.query||"",records=null,loadVersion=0,renderVersion=0;
- let lists=null,shown={},showHidden=false,note="",housingTab="programs",housingData=null,showEnded=false;
+ let lists=null,shown={},showHidden=false,showPassed=false,note="",housingTab="programs",housingData=null,showEnded=false;
  const cache=new Map();
 
  function apply(key,value) {
@@ -415,7 +418,7 @@ function initializeGuided() {
  }
  async function search() {
   const version=++renderVersion,status=el("guided-results-status");
-  lists=null;showHidden=false;shown={local:LIST_STEP,national:LIST_STEP,other:LIST_STEP,hidden:LIST_STEP};
+  lists=null;showHidden=false;showPassed=false;shown={local:LIST_STEP,national:LIST_STEP,other:LIST_STEP,hidden:LIST_STEP,passed:LIST_STEP};
   el("result-lists").replaceChildren();
   if(!answers.purpose && !query) {status.textContent="지원 분야를 고르거나 검색해 보세요. 조건은 입력하지 않아도 돼요.";return;}
   if(answers.purpose==="housing" && housingTab==="notices") {drawNoticesOnly();return;}
@@ -445,7 +448,7 @@ function initializeGuided() {
   const {row,evidence}=item,f=row.fields,node=make("article",undefined,"benefit-card");
   if(Array.isArray(row.topics)&&row.topics.length)node.dataset.field=row.topics[0];
   const tags=make("div",undefined,"card-tags");
-  for(const tag of cardTags(row,list,answers))tags.append(make("span",tag,"card-tag "+list+(list==="local" && !tag.endsWith(" 전체")?" district":"")));
+  for(const tag of cardTags(row,list==="passed"?item.origin:list,answers))tags.append(make("span",tag,"card-tag "+list+(list==="local" && !tag.endsWith(" 전체")?" district":"")));
   const fit=list==="hidden"?null:BFMatch.situationFit(row,answers).label;
   if(fit)tags.append(make("span",fit,"card-tag fit"));
   if(row.source_missing)tags.append(make("span","원본에서 확인 안 됨","card-tag missing"));
@@ -539,6 +542,11 @@ function initializeGuided() {
   }
   parts.push(section("national","전국 안내","전국 안내 더 보기"));
   if(lists.other.length)parts.push(section("other",region?"지역 확인이 필요한 안내":"지역별 안내","안내 더 보기"));
+  if(lists.passed.length) {
+   const toggle=button(showPassed?"신청 기간이 지난 안내 닫기":"신청 기간이 지난 안내 "+lists.passed.length+"건 보기","hidden-button",()=>{showPassed=!showPassed;drawResults();el("passed-toggle").focus();});
+   toggle.id="passed-toggle";toggle.setAttribute("aria-expanded",String(showPassed));parts.push(toggle);
+   if(showPassed)parts.push(section("passed","신청 기간이 지난 안내","지난 안내 더 보기"));
+  }
   if(lists.hidden.length) {
    const toggle=button(showHidden?"숨긴 안내 닫기":"숨긴 안내 "+lists.hidden.length+"건 보기","hidden-button",()=>{showHidden=!showHidden;drawResults();el("hidden-toggle").focus();});
    toggle.id="hidden-toggle";toggle.setAttribute("aria-expanded",String(showHidden));parts.push(toggle);

@@ -409,6 +409,14 @@ async function main() {
   assert.equal(cleanAnswers({district:["서구"]}).district,undefined);
   assert.equal(conditions({role:"self",purpose:"housing",region:"대전광역시",district:["서구","동구"]}).find(c=>c.key==="district").text,"동구, 서구");
  }
+ {
+  // A program whose single dated period is over is set apart, not dropped and not mixed in with open ones.
+  const mk=(id,end)=>({id,source:"gov24",review_group:"national_candidate",fields:{name:"생활비 지원 "+id,summary:"생활비 지원",category:"생활안정"},...(end?{apply_end:end}:{})});
+  const lists=listResults([mk("open","2999-01-01"),mk("old","2020-01-01"),mk("none")],{role:"self",purpose:"living"},null,"");
+  assert.deepEqual(ids(lists.national).sort(),["none","open"]);
+  assert.deepEqual(ids(lists.passed),["old"]);
+  assert.equal(lists.passed[0].origin,"national");
+ }
  console.log("Guided questions, skipping, missing information, family separation and encrypted family storage: PASS");
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
