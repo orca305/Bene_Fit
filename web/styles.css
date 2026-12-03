@@ -95,11 +95,9 @@ footer.container{padding-top:24px;padding-bottom:32px}
 .mode-row{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 10px}
 .mode-button{background:#fff;border:2px solid #fff;color:#05524b;font-weight:700;border-radius:999px;min-height:44px;padding:0 22px}.mode-button:hover{background:#e0f3f0}
 .mode-button+.mode-button{background:transparent;color:#fff;border-color:#ffffff80}.mode-button+.mode-button:hover{background:#ffffff1f}
-body:has(#guided-search){padding-left:300px}
 body:has(#guided-search) .container{max-width:none;padding-left:28px;padding-right:28px}
-body:has(#guided-search) .site-header .brand{display:none}body:has(#guided-search) .site-header .container{justify-content:flex-end}
-.side-panel{position:fixed;left:0;top:0;bottom:0;width:300px;overflow-y:auto;background:#fff;border-right:1px solid #dbe9e6;padding:14px 18px 24px;z-index:20}
-.side-brand{margin-bottom:6px}
+.search-layout{display:grid;grid-template-columns:290px minmax(0,1fr);gap:24px;align-items:start;padding-top:24px;padding-bottom:20px}
+.side-panel{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto;background:#fff;border:1px solid #dbe9e6;border-radius:16px;padding:4px 16px 16px}
 .side-panel summary{cursor:pointer;font-weight:700;font-size:16px;padding:14px 0 10px;list-style:none}.side-panel summary span{display:block;font-size:12px;color:#697b72;font-weight:400;margin-top:2px}
 .side-panel summary::-webkit-details-marker{display:none}
 .side-field{margin:0 0 16px}.side-field label,.side-label{display:block;font-size:13px;font-weight:700;color:#3d5955;margin-bottom:6px}
@@ -113,7 +111,6 @@ body:has(#guided-search) .site-header .brand{display:none}body:has(#guided-searc
 .tag-list .tag-all{margin:6px 6px 4px 0}
 .field-help{font-size:12px;color:#697b72;line-height:1.6;margin:6px 0 0}
 .side-panel .reset-button{width:100%;margin-top:4px}
-.results{padding-top:24px}
 .results .chips{margin-bottom:14px}.results .chip{background:#fff;border:1px solid #cfe3de}
 .results .grid{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
 .tabs{display:inline-flex;gap:4px;background:#e4efec;border-radius:999px;padding:4px;margin:0 0 20px}
@@ -124,4 +121,4 @@ body:has(#guided-search) .site-header .brand{display:none}body:has(#guided-searc
 .benefit-card{position:relative}
 .benefit-card[data-field]:after{content:"";position:absolute;top:18px;right:18px;width:9px;height:9px;border-radius:50%;background:var(--accent)}
 .benefit-card[data-field="birth"]{--accent:var(--f-birth)}.benefit-card[data-field="care"]{--accent:var(--f-care)}.benefit-card[data-field="housing"]{--accent:var(--f-housing)}.benefit-card[data-field="living"]{--accent:var(--f-living)}.benefit-card[data-field="finance"]{--accent:var(--f-finance)}.benefit-card[data-field="work"]{--accent:var(--f-work)}.benefit-card[data-field="health"]{--accent:var(--f-health)}.benefit-card[data-field="education"]{--accent:var(--f-education)}.benefit-card[data-field="youth"]{--accent:var(--f-youth)}.benefit-card[data-field="other"]{--accent:var(--f-other)}
-@media(max-width:900px){body:has(#guided-search){padding-left:0}.side-panel{position:static;width:auto;border-right:0;border-bottom:1px solid #dbe9e6}body:has(#guided-search) .site-header .brand{display:flex}body:has(#guided-search) .container{padding-left:20px;padding-right:20px}.side-brand{display:none}}
+@media(max-width:900px){.search-layout{grid-template-columns:1fr}.side-panel{position:static;max-height:none}body:has(#guided-search) .container{padding-left:20px;padding-right:20px}}

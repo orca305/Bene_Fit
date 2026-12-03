@@ -4,11 +4,6 @@ from html import escape
 
 def guided_body(query=""):
     return f"""<section id="guided-search" data-query="{escape(query,quote=True)}">
-<aside class="side-panel"><a class="brand side-brand" href="/"><span class="logo">BF</span><span>Bene<em>_Fit</em></span></a>
-<details id="sidebar-panel" open><summary>조건 직접 설정 <span>모두 선택이에요</span></summary>
-<form id="condition-form" onsubmit="return false"></form>
-<button type="button" id="reset-conditions" class="reset-button">모두 지우기</button></details></aside>
-<div class="search-main">
 <div class="hero-band"><div class="container">
 <h1 id="headline" aria-live="polite">어떤 지원을 찾아볼까요?</h1>
 <noscript><div class="note">조건으로 찾으려면 JavaScript가 필요합니다. 개인정보는 서버로 보내지 않습니다.</div></noscript>
@@ -22,11 +17,16 @@ def guided_body(query=""):
 <form id="search-form" class="hero-search" role="search"><label for="search-input" class="visually-hidden">제도 이름이나 필요한 도움 검색</label>
 <input id="search-input" type="search" maxlength="200" placeholder="제도 이름이나 필요한 도움 검색"><button type="submit">검색</button></form>
 </fieldset></div></div>
-<div class="container results">
+<div class="container search-layout">
+<aside class="side-panel">
+<details id="sidebar-panel" open><summary>조건 직접 설정 <span>모두 선택이에요</span></summary>
+<form id="condition-form" onsubmit="return false"></form>
+<button type="button" id="reset-conditions" class="reset-button">모두 지우기</button></details></aside>
+<div class="results">
 <div id="condition-chips" class="chips" aria-label="선택한 조건"></div>
 <p id="guided-results-status" role="status" aria-live="polite"></p>
 <div id="result-lists"></div>
-</div></div></section>"""
+</div></div></div></section>"""
 
 
 def family_body():

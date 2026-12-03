@@ -23,4 +23,11 @@ assert c('시각장애인 소리신문 구독료 지원') == ['care']
 assert c('청송군 민원처리') == ['other']
 assert 'youth' in c('청년 면접수당', '일자리') and c('청년 면접수당', '일자리')[0] == 'work'
 assert set(sum((c(n, k) for n, k in (('a', '일자리'), ('b', None), ('c', '주거'))), [])) <= set(FIELDS)
+# Catch-all categories give way to words; companies' programs are not for job seekers.
+assert c('마포 징검다리 주택사업', '생활지원') == ['housing']
+assert c('어르신 무료급식', '안전·위기') == ['living']
+assert c('중소기업 취업 연계 지원', '고용·창업', summary='기업 지원') == ['work'], 'personal words keep it a job program'
+assert c('수출컨소시엄 중소기업 해외전시회', '고용·창업', summary='중소기업 해외 진출') == ['other']
+assert c('관외전입자 상품권 지원', '주거·자립') == ['living']
+assert c('교육급여', '보육·교육') == ['education']
 print('categories: PASS')
