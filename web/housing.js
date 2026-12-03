@@ -74,6 +74,25 @@ function initializeHousingDetail() {
   root.replaceChildren(...nodes);
  }).catch(()=>{root.replaceChildren(make("p","공고를 읽지 못했어요. 잠시 뒤 다시 시도해 주세요."));});
 }
+// One notice card; the housing page and the housing tab of the search page show the same one.
+function housingCard(n,state) {
+ const make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined)node.textContent=text;if(cls)node.className=cls;return node;};
+ const card=make("article",undefined,"benefit-card housing-card"+(state==="ended"?" ended":""));
+ const tags=make("div",undefined,"card-tags");
+ tags.append(make("span",HOUSING_STATES[state],"card-tag state-"+state),make("span",n.kind||"유형 미확인","card-tag national"));
+ const places=noticeRegions(n);
+ if(places.length>=4)tags.append(make("span","전국·여러 지역","card-tag local"));
+ else for(const r of places)tags.append(make("span",r,"card-tag local"));
+ const title=make("h2"),page=make("a",n.title);
+ page.href=noticeLink(n.id);title.append(page);
+ const lines=[noticePeriod(n)];
+ if(n.districts.length)lines.push(n.districts.join(", "));
+ if(n.agency)lines.push(n.agency);
+ if(n.units>1)lines.push("단지·유형 "+n.units+"개");
+ card.append(tags,title,make("p",lines.join(" · "),"meta"));
+ card.append(make("p",(n.status?"원본 상태: "+n.status+" · ":"")+"출처 "+n.sources.join("·")+(n.date_problem?" · 일부 날짜 형식 확인 필요":""),"meta"));
+ return card;
+}
 function initializeHousing() {
  const root=document.getElementById("housing-list");if(!root)return;
  const el=id=>document.getElementById(id);
@@ -89,23 +108,7 @@ function initializeHousing() {
   history.replaceState(null,"",location.pathname+(regionSelect.value?"#region="+encodeURIComponent(regionSelect.value):""));
   el("housing-count").textContent=shown.length+"건"+(endedBox.checked?"":" (마감된 공고 제외)");
   if(!shown.length){out.replaceChildren(make("p","조건에 맞는 공고가 없어요. 지역을 바꾸거나 마감된 공고 보기를 켜 보세요.","meta"));return;}
-  out.replaceChildren(...shown.map(({n,state})=>{
-   const card=make("article",undefined,"benefit-card housing-card"+(state==="ended"?" ended":""));
-   const tags=make("div",undefined,"card-tags");
-   tags.append(make("span",HOUSING_STATES[state],"card-tag state-"+state),make("span",n.kind||"유형 미확인","card-tag national"));
-   const places=noticeRegions(n);
-   if(places.length>=4)tags.append(make("span","전국·여러 지역","card-tag local"));
-   else for(const r of places)tags.append(make("span",r,"card-tag local"));
-   const title=make("h2"),page=make("a",n.title);
-   page.href=noticeLink(n.id);title.append(page);
-   const lines=[noticePeriod(n)];
-   if(n.districts.length)lines.push(n.districts.join(", "));
-   if(n.agency)lines.push(n.agency);
-   if(n.units>1)lines.push("단지·유형 "+n.units+"개");
-   card.append(tags,title,make("p",lines.join(" · "),"meta"));
-   card.append(make("p",(n.status?"원본 상태: "+n.status+" · ":"")+"출처 "+n.sources.join("·")+(n.date_problem?" · 일부 날짜 형식 확인 필요":""),"meta"));
-   return card;
-  }));
+  out.replaceChildren(...shown.map(({n,state})=>housingCard(n,state)));
  }
  fetch("/api/housing",{cache:"no-store",credentials:"omit"}).then(r=>{if(!r.ok)throw new Error("status");return r.json();}).then(value=>{
   data=value;
@@ -115,5 +118,5 @@ function initializeHousing() {
   draw();
  }).catch(()=>{el("housing-results").replaceChildren(make("p","공고를 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.","meta"));});
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={noticeState,noticePeriod,visibleNotices,kstToday,mapLink,noticeLink};
+if(typeof module!=="undefined"&&module.exports)module.exports={housingCard,noticeState,noticePeriod,visibleNotices,kstToday,mapLink,noticeLink};
 if(typeof document!=="undefined"){initializeHousing();initializeHousingDetail();}

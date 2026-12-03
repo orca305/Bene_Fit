@@ -2,7 +2,9 @@
 const BFMatch=typeof module!=="undefined"?require("./app.js"):{cleanProfile,rankCandidate,REGIONS,normalizeRegion,regionStatus,regionNote,namedForTopics,ageNote,situationFit,programTwins,TARGET_GROUPS,excludedBy,splitByFit,hiddenLabel,DISTRICTS,recordRegion,recordDistrict};
 const FAMILY_KEY="bene_fit_families_v1";
 const ROLES={self:"나",child:"자녀",parent:"부모님",household:"우리 가구"};
-const PURPOSES={birth:"출산·육아",elder:"생활·돌봄",housing:"주거 지원",living:"생활비",work:"취업·창업",medical:"건강·의료",education:"교육·장학"};
+const PURPOSES={birth:"출산·육아",elder:"돌봄·생활",housing:"주거",living:"생활비",finance:"금융·대출",work:"일자리·창업",medical:"건강·의료",education:"교육·장학",youth:"청년",other:"기타"};
+// The field names the server gives each program (scripts/categories.py) for each choice on this screen.
+const PURPOSE_FIELD_NAME={birth:"birth",elder:"care",housing:"housing",living:"living",finance:"finance",work:"work",medical:"health",education:"education",youth:"youth",other:"other"};
 const SEARCH_INTENT_FIELDS={housing:"housingNeed",living:"livingNeed"};
 const DETAIL_OPTIONS={
  housingNeed:[["rent","월세·주거비"],["deposit","보증금·전세자금"],["public","공공임대·주택 공급"],["repair","집수리·주거 환경"],["other","기타"]],
@@ -15,7 +17,7 @@ const DETAIL_OPTIONS={
  educationNeed:[["tuition","학비·등록금"],["scholarship","장학금"],["supplies","교재·학습·교육비"],["training","평생교육·훈련"],["other","기타"]]
 };
 const PURPOSE_FIELDS={birth:["stage","months","order","children","care","recognized"],elder:["cohabitation","need"],
- housing:["housingNeed","tenure"],living:["livingNeed"],work:["workNeed","workState"],medical:["medicalNeed"],education:["educationStage","educationNeed"]};
+ housing:["housingNeed","tenure"],living:["livingNeed"],finance:[],work:["workNeed","workState"],medical:["medicalNeed"],education:["educationStage","educationNeed"],youth:[],other:[]};
 const INTENT_TERMS={
  housingNeed:{rent:["월세","주거급여"],deposit:["보증금","전세"],public:["공공임대","국민임대","행복주택"],repair:["집수리","주택개량","주거환경"]},
  livingNeed:{daily:["생활비","생계"],energy:["에너지","전기","가스","난방"],emergency:["긴급","위기"],reduction:["감면","요금"]},
@@ -30,22 +32,39 @@ function cleanGroups(value) {
  const known=GROUP_OPTIONS.map(([key])=>key).filter(key=>Array.isArray(value) && value.includes(key));
  return known.includes("none")?["none"]:known;
 }
+// The "what help do you need" answers allow several choices: one choice is stored as text, more than one as a list.
+// With several districts chosen, a program counts for the one that matches it (or the first when none does).
+function pickDistrict(row,a) {
+ const names=needList(a.district);
+ return names.length<2?names[0]:names.find(name=>BFMatch.regionStatus(row,a.region,name)==="same")||names[0];
+}
+const NEED_KEYS=["housingNeed","livingNeed","workNeed","medicalNeed","educationNeed","need"];
+const NEED_OPTIONS={...Object.fromEntries(Object.entries(DETAIL_OPTIONS).filter(([key])=>NEED_KEYS.includes(key)).map(([key,options])=>[key,options.map(([value])=>value)])),need:["daily","medical","living","housing"]};
+const needList=value=>value===undefined||value===null||value===""?[]:Array.isArray(value)?value:[value];
 function cleanAnswers(input={}) {
  const out={};
  if(!input || typeof input!=="object") return out;
  input={...input,region:BFMatch.normalizeRegion(input.region)};
  for(const [key,values] of Object.entries({role:Object.keys(ROLES),purpose:Object.keys(PURPOSES),region:GUIDED_REGIONS,
  stage:["expecting","born"],care:["together","single","grandparent","other"],recognized:["yes","pending","no"],
- cohabitation:["alone","spouse","children","other"],need:["daily","medical","living","housing"],
- ...Object.fromEntries(Object.entries(DETAIL_OPTIONS).map(([key,options])=>[key,options.map(([value])=>value)]))})) {
+ cohabitation:["alone","spouse","children","other"],
+ ...Object.fromEntries(Object.entries(DETAIL_OPTIONS).filter(([key])=>!NEED_KEYS.includes(key)).map(([key,options])=>[key,options.map(([value])=>value)]))})) {
   if(values.includes(input[key])) out[key]=input[key];
+ }
+ for(const key of NEED_KEYS) {
+  const picked=[...new Set(needList(input[key]))].filter(value=>NEED_OPTIONS[key].includes(value));
+  if(picked.length===1)out[key]=picked[0];else if(picked.length>1)out[key]=picked;
  }
  for(const [key,min,max] of [["age",0,120],["months",0,240],["order",1,20],["children",0,20]]) {
   const value=input[key];
   if(value!=="" && value!==null && value!==undefined && ["string","number"].includes(typeof value) &&
    Number.isInteger(Number(value)) && Number(value)>=min && Number(value)<=max) out[key]=Number(value);
  }
- if(out.region && BFMatch.DISTRICTS[out.region].includes(input.district))out.district=input.district;
+ if(out.region) {
+  // Districts of the chosen province: one stays text, several become a list.
+  const picked=[...new Set(needList(input.district))].filter(name=>BFMatch.DISTRICTS[out.region].includes(name));
+  if(picked.length===1)out.district=picked[0];else if(picked.length>1)out.district=picked;
+ }
  if(cleanGroups(input.groups).length)out.groups=cleanGroups(input.groups);
  if(out.purpose) {
   const allowed=new Set(["role","purpose","region","district","age","groups",...PURPOSE_FIELDS[out.purpose]]);
@@ -95,7 +114,7 @@ function questions(input={}) {
   if(a.role!=="household")list.push(detail("educationStage",person+"의 교육 단계는 어떻게 되나요?","혜택을 받을 학습자의 단계입니다. 부모의 학력이나 나이를 자녀에게 적용하지 않아요."));
   list.push(detail("educationNeed","어떤 교육 지원을 찾으시나요?","학비·장학금·학습비 등 필요한 지원 종류만 선택합니다. 학교명과 성적은 지금 묻지 않아요.","search_intent"));
  }
- return list;
+ return list.map(q=>NEED_KEYS.includes(q.key)||q.key==="district"?{...q,multi:true}:q);
 }
 function targetProfile(input) {
  const a=cleanAnswers(input),topics={birth:["결혼·출산·육아"],elder:["복지·생활","보험·연금"],housing:["주거·부동산"],living:["복지·생활"],work:["취업·창업"],medical:["건강·의료"],education:["교육·장학"]};
@@ -115,15 +134,18 @@ function guidedCandidates(rows,input,query="") {
   const match=BFMatch.rankCandidate(row,profile);
   if(key) {match.score+=1;match.reasons.push("검색어 관련 안내");}
   const add=(terms,reason)=>{if(terms.some(word=>text.includes(word))) {match.score+=2;match.reasons.push(reason);}};
+  if(a.purpose && Array.isArray(row.topics) && row.topics.includes(PURPOSE_FIELD_NAME[a.purpose])) {match.score+=4;match.reasons.push(PURPOSES[a.purpose]+" 분야");}
   if(a.stage==="expecting") add(["임신","임산부","출산"],"출산 전 관련 안내");
   if(a.stage==="born") add(["출산","양육","아동","육아"],"출산 후 관련 안내");
   if(a.care==="single") add(["한부모"],"한부모 양육 관련 안내 · 자격 확인 필요");
   if(a.care==="grandparent") add(["조손"],"조손 양육 관련 안내 · 자격 확인 필요");
-  if(a.purpose==="elder" && a.need==="daily") add(["돌봄","요양"],"일상 돌봄 관련 안내");
-  if(a.purpose==="elder" && a.need==="medical") add(["의료","건강"],"의료·건강 관련 안내");
+  if(a.purpose==="elder" && needList(a.need).includes("daily")) add(["돌봄","요양"],"일상 돌봄 관련 안내");
+  if(a.purpose==="elder" && needList(a.need).includes("medical")) add(["의료","건강"],"의료·건강 관련 안내");
   for(const [field,values] of Object.entries(INTENT_TERMS)) {
-   const terms=values[a[field]];
-   if(terms) add(terms,DETAIL_OPTIONS[field].find(([value])=>value===a[field])[1]+" 관련 안내 · 자격 확인 필요");
+   for(const picked of needList(a[field])) {
+    const terms=values[picked];
+    if(terms) add(terms,DETAIL_OPTIONS[field].find(([value])=>value===picked)[1]+" 관련 안내 · 자격 확인 필요");
+   }
   }
   // Answers about the person's situation reorder candidates; they are kept apart from the relevance score.
   return match.score>0?[{...match,fit:BFMatch.situationFit(row,a).score,assessment:"확인 필요"}]:[];
@@ -145,7 +167,7 @@ function semanticParams(input,query="") {
  if(a.purpose)params.set("purpose",a.purpose);
  // Only explicitly supported search intents leave the browser, never profile answers.
  const field=SEARCH_INTENT_FIELDS[a.purpose];
- if(field && INTENT_TERMS[field][a[field]])params.set("intent",a[field]);
+ if(field && !Array.isArray(a[field]) && INTENT_TERMS[field][a[field]])params.set("intent",a[field]);
  return params;
 }
 function semanticCandidates(rows,input,hits) {
@@ -175,14 +197,15 @@ function updateAnswers(answers,key,value) {
 }
 // Split candidates into this region's programs, central ones, ones whose region needs checking and hidden ones.
 // Everything runs in the browser; the person's answers apply to every list, the region only to the first.
-const housingLink=region=>"/housing"+(region?"#region="+encodeURIComponent(region):"");
+// Work24 training search; the person picks region and course there (no answers are sent).
+const TRAINING_URL="https://www.work24.go.kr/hr/a/a/1100/trnnCrsInf.do";
 function listResults(rows,input,hits,query="") {
  const answers=cleanAnswers(input),region=answers.region;
  const found=hits?semanticCandidates(rows,input,hits):guidedCandidates(rows,input,query);
  const lists={local:[],national:[],other:[],hidden:[]};
  for(const item of found) {
   if(BFMatch.excludedBy(item.row,answers))lists.hidden.push(item);
-  else if(region && BFMatch.regionStatus(item.row,region,answers.district)==="same")lists.local.push(item);
+  else if(region && BFMatch.regionStatus(item.row,region,pickDistrict(item.row,answers))==="same")lists.local.push(item);
   else if(item.row.review_group==="national_candidate")lists.national.push(item);
   else lists.other.push(item);
  }
@@ -204,13 +227,13 @@ function listResults(rows,input,hits,query="") {
   const topics=targetProfile(input).interests;
   for(const item of guidedCandidates(rows,input)) {
    if(lists.local.length>=LIST_LIMIT)break;
-   if(BFMatch.regionStatus(item.row,region,answers.district)!=="same" ||
+   if(BFMatch.regionStatus(item.row,region,pickDistrict(item.row,answers))!=="same" ||
       !BFMatch.namedForTopics(item.row,topics) || BFMatch.excludedBy(item.row,answers) || !claim(item))continue;
    lists.local.push(item);
   }
  }
  // The selected district's own programs come first; relevance order is kept otherwise.
- if(answers.district)lists.local.sort((a,b)=>(BFMatch.recordDistrict(b.row)===answers.district)-(BFMatch.recordDistrict(a.row)===answers.district));
+ if(answers.district)lists.local.sort((a,b)=>needList(answers.district).includes(BFMatch.recordDistrict(b.row))-needList(answers.district).includes(BFMatch.recordDistrict(a.row)));
  // Programs whose single dated application period is over go last, in their own order; nothing is dropped.
  for(const name of ["local","national","other"]) {
   const today=todayKst();
@@ -249,13 +272,13 @@ function cardTags(row,list,input) {
  const age=BFMatch.ageNote(row,answers.age,answers.role);
  if(list==="hidden") {
   const reason=BFMatch.excludedBy(row,answers);
-  const notes={gone:"원본 목록에서 오래 확인되지 않은 안내",region:BFMatch.regionNote(row,answers.region,answers.district),age,stage:"다른 교육 단계 안내",group:"다른 대상 안내"};
+  const notes={gone:"원본 목록에서 오래 확인되지 않은 안내",region:BFMatch.regionNote(row,answers.region,pickDistrict(row,answers)),age,stage:"다른 교육 단계 안내",group:"다른 대상 안내"};
   return [notes[reason]].filter(Boolean);
  }
  const known=BFMatch.recordRegion(row);
- return [BFMatch.regionNote(row,answers.region,answers.district)||(!answers.region && known?SHORT_REGIONS[known]:"지역 조건 확인 필요")];
+ return [BFMatch.regionNote(row,answers.region,pickDistrict(row,answers))||(!answers.region && known?SHORT_REGIONS[known]:"지역 조건 확인 필요")];
 }
-const TILE_LABELS={housing:"주거",living:"생활비",birth:"출산·육아",work:"취업·창업",medical:"건강·의료",education:"교육·장학",elder:"돌봄"};
+const TILE_LABELS={housing:"주거",living:"생활비",finance:"금융·대출",birth:"출산·육아",work:"일자리·창업",medical:"건강·의료",education:"교육·장학",elder:"돌봄·생활",youth:"청년",other:"기타"};
 const CHIP_LABELS={groups:"해당 상황",role:"대상",region:"지역",district:"시·군·구",age:"나이",housingNeed:"필요한 도움",tenure:"거주 형태",livingNeed:"필요한 도움",workNeed:"필요한 도움",workState:"활동 상황",medicalNeed:"필요한 도움",educationStage:"교육 단계",educationNeed:"필요한 도움",need:"필요한 도움",cohabitation:"함께 사는 형태",stage:"출산 전·후",months:"생후 개월 수",order:"몇째 자녀",children:"자녀 수",care:"양육 상황",recognized:"한부모 인정"};
 // Shown as empty chips when missing; the rest appear under "add a condition".
 const CORE_FIELDS=["groups","role","region","district","age","housingNeed","livingNeed","workNeed","medicalNeed","educationNeed","need","stage"];
@@ -293,7 +316,7 @@ function conditions(input) {
   why:"지원받을 분이나 그 가구에 해당하는 것을 모두 골라 주세요. 고르지 않은 대상만을 위한 안내는 숨겨요. 이 답은 이 화면에서만 쓰고 저장하거나 서버로 보내지 않아요."});
  return asked.filter(q=>q.key!=="purpose").map(q=>{
   const value=answers[q.key],option=q.options?.find(([key])=>key===value);
-  const text=value===undefined?"":q.multi?q.options.filter(([key])=>value.includes(key)).map(([,label])=>label).join(", "):option?option[1]:q.key==="age"?"만 "+value+"세":q.key==="months"?"생후 "+value+"개월":q.key==="order"?value+"번째":value+"명";
+  const text=value===undefined?"":q.multi?q.options.filter(([key])=>needList(value).includes(key)).map(([,label])=>label).join(", "):option?option[1]:q.key==="age"?"만 "+value+"세":q.key==="months"?"생후 "+value+"개월":q.key==="order"?value+"번째":value+"명";
   return {...q,label:CHIP_LABELS[q.key],value,text,core:CORE_FIELDS.includes(q.key)};
  });
 }
@@ -302,79 +325,101 @@ function initializeGuided() {
  const el=id=>document.getElementById(id),make=(tag,text,cls)=>{const node=document.createElement(tag);if(text!==undefined) node.textContent=text;if(cls) node.className=cls;return node;};
  const button=(text,cls,action)=>{const node=make("button",text,cls);node.type="button";node.addEventListener("click",action);return node;};
  let answers={},query=root.dataset.query||"",records=null,loadVersion=0,renderVersion=0;
- let editing=null,adding=false,lists=null,shown={},showHidden=false,note="";
+ let lists=null,shown={},showHidden=false,note="",housingTab="programs",housingData=null,showEnded=false;
  const cache=new Map();
 
  function apply(key,value) {
   answers=updateAnswers(answers,key,value);
-  editing=null;adding=false;drawConditions();search();
+  drawConditions();search();
  }
- function closeEditor() {editing=null;adding=false;drawConditions();}
+ const NO_CHOICE={region:"전국 전체",district:"시·군·구 전체"};
+ function focusField(key) {
+  const panel=el("sidebar-panel");panel.open=true;
+  const node=document.querySelector('#condition-form [data-key="'+key+'"]');
+  if(node){node.scrollIntoView({block:"nearest"});node.focus();}
+ }
+ // The side panel holds every condition as a form control; a change applies at once.
+ // Several choices: the chosen ones pile up as removable labels; the list opens under them.
+ const openLists=new Set();
+ function tagField(item) {
+  const box=make("div",undefined,"side-field tag-field"),picked=needList(item.value),names=new Map(item.options);
+  const title=make("span",item.label,"side-label");box.append(title);
+  const tags=make("div",undefined,"tag-row");
+  for(const value of picked) {
+   const tag=make("span",undefined,"tag"),remove=button("×","tag-remove",()=>apply(item.key,picked.filter(x=>x!==value)));
+   remove.setAttribute("aria-label",names.get(value)+" 선택 해제");tag.append(make("span",names.get(value)),remove);tags.append(tag);
+  }
+  const opener=button(picked.length?"+ 추가":"선택하기","tag-add",()=>{if(openLists.has(item.key))openLists.delete(item.key);else openLists.add(item.key);drawConditions();});
+  opener.dataset.key=item.key;opener.setAttribute("aria-expanded",String(openLists.has(item.key)));tags.append(opener);
+  box.append(tags);
+  if(openLists.has(item.key)) {
+   const list=make("div",undefined,"tag-list");
+   const all=item.options.filter(([value])=>value!=="none").map(([value])=>value);
+   if(item.key==="district")list.append(button("전체 선택","tag-all",()=>apply(item.key,all)),button("모두 해제","tag-all",()=>apply(item.key,[])));
+   for(const [value,text] of item.options) {
+    const line=make("label",undefined,"side-check"),input=make("input");
+    input.type="checkbox";input.checked=picked.includes(value);
+    input.addEventListener("change",()=>{
+     const now=new Set(picked);if(input.checked)now.add(value);else now.delete(value);
+     if(item.key==="groups"){if(value==="none"&&input.checked){now.clear();now.add("none");}else now.delete("none");}
+     apply(item.key,[...now]);
+    });
+    line.append(input,make("span",text));list.append(line);
+   }
+   box.append(list);
+  }
+  if(item.key==="groups")box.append(make("p",item.why,"field-help"));
+  return box;
+ }
+ function sideField(item) {
+  const box=make("div",undefined,"side-field"),id="side-"+item.key;
+  if(item.multi)return tagField(item);
+  const label=make("label",item.label);label.htmlFor=id;box.append(label);
+  if(item.options) {
+   const select=make("select");select.id=id;select.dataset.key=item.key;
+   const none=make("option",NO_CHOICE[item.key]||"선택 안 함");none.value="";select.append(none);
+   for(const [value,text] of item.options){const option=make("option",text);option.value=value;select.append(option);}
+   select.value=item.value===undefined?"":item.value;
+   select.addEventListener("change",()=>apply(item.key,select.value));box.append(select);
+  } else {
+   const input=make("input");input.id=id;input.dataset.key=item.key;input.type="number";input.min=String(item.min||0);input.max=String(item.max);
+   input.step="1";input.inputMode="numeric";if(item.value!==undefined)input.value=String(item.value);
+   input.addEventListener("change",()=>apply(item.key,input.value));box.append(input);
+  }
+  return box;
+ }
+ function drawSidebar(list) {
+  const focused=document.activeElement?.dataset?.key,form=el("condition-form");
+  form.replaceChildren(...list.map(sideField));
+  if(focused){const node=form.querySelector('[data-key="'+focused+'"]');if(node)node.focus();}
+ }
  function drawConditions() {
   const list=conditions(answers);
   el("headline").textContent=query?"‘"+query+"’ 검색 결과":
-   (()=>{const need=list.find(c=>c.label==="필요한 도움" && c.text && c.value!=="other");return need?need.text+" 지원을 찾아요":answers.purpose?TILE_LABELS[answers.purpose]+" 지원을 찾아요":"어떤 지원을 찾아볼까요?";})();
+   (()=>{const need=list.find(c=>c.label==="필요한 도움" && c.text && !needList(c.value).every(v=>v==="other"));return need?(needList(need.value).length>2?"선택한 도움":need.text)+" 지원을 찾아요":answers.purpose?TILE_LABELS[answers.purpose]+" 지원을 찾아요":"어떤 지원을 찾아볼까요?";})();
   el("purpose-tiles").replaceChildren(...Object.entries(TILE_LABELS).map(([value,label])=>{
    const tile=button(label,"tile",()=>apply("purpose",answers.purpose===value?"":value));
+   tile.dataset.field=PURPOSE_FIELD_NAME[value];
    tile.setAttribute("aria-pressed",String(answers.purpose===value));return tile;
   }));
+  // The chips only summarise what is set; the side panel is where conditions are changed.
   const chips=[];
   for(const item of list.filter(c=>c.value!==undefined)) {
    const chip=make("span",undefined,"chip");
-   const edit=button(undefined,"chip-edit",()=>openEditor(item.key));edit.append(make("span",item.label+" "),make("strong",item.text));
+   const edit=button(undefined,"chip-edit",()=>focusField(item.key));edit.append(make("span",item.label+" "),make("strong",item.text));
    const clear=button("×","chip-clear",()=>apply(item.key,""));clear.setAttribute("aria-label",item.label+" 조건 지우기");
    chip.append(edit,clear);chips.push(chip);
   }
-  for(const item of list.filter(c=>c.value===undefined && c.core))chips.push(button("+ "+item.label,"chip-empty",()=>openEditor(item.key)));
-  const extras=list.filter(c=>c.value===undefined && !c.core);
-  if(extras.length)chips.push(button("조건 더 추가","chip-add",()=>{adding=!adding;editing=null;drawConditions();}));
   el("condition-chips").replaceChildren(...chips);
-  drawEditor(list,extras);
- }
- function openEditor(key) {editing=key;adding=false;drawConditions();el("editor-title")?.focus();}
- function drawEditor(list,extras) {
-  const panel=el("condition-editor"),item=list.find(c=>c.key===editing);
-  panel.replaceChildren();panel.classList.toggle("hidden",!item && !(adding && extras.length));
-  if(!item && !(adding && extras.length))return;
-  const head=make("div",undefined,"editor-head"),title=make("h2",item?item.title:"어떤 조건을 더 넣을까요?");
-  title.id="editor-title";title.tabIndex=-1;head.append(title,button("닫기","text-button",closeEditor));panel.append(head);
-  const options=make("div",undefined,"editor-options");
-  if(!item) {
-   panel.append(make("p","고른 지원 분야에 필요한 항목만 보여요.","meta"));
-   for(const extra of extras)options.append(button(extra.label,"option",()=>openEditor(extra.key)));
-   panel.append(options);return;
-  }
-  panel.append(make("p",item.why,"meta"));
-  if(item.multi) {
-   const picked=new Set(item.value||[]);
-   for(const [value,label] of item.options) {
-    const option=button(label,"option",()=>{
-     if(picked.has(value))picked.delete(value);
-     else {if(value==="none")picked.clear();else picked.delete("none");picked.add(value);}
-     for(const [index,other] of [...options.children].entries())other.setAttribute("aria-pressed",String(picked.has(item.options[index][0])));
-    });
-    option.setAttribute("aria-pressed",String(picked.has(value)));options.append(option);
-   }
-   panel.append(options,button("적용","apply-button",()=>apply(item.key,picked.size?[...picked]:"")));
-  } else if(item.options) {
-   for(const [value,label] of item.options) {
-    const option=button(label,"option",()=>apply(item.key,value));option.setAttribute("aria-pressed",String(item.value===value));options.append(option);
-   }
-   panel.append(options);
-  } else {
-   const form=make("form",undefined,"editor-number"),input=make("input");
-   input.type="number";input.min=String(item.min||0);input.max=String(item.max);input.step="1";input.inputMode="numeric";input.required=true;
-   input.setAttribute("aria-label",item.title);if(item.value!==undefined)input.value=String(item.value);
-   const submit=make("button","적용");submit.type="submit";form.append(input,submit);
-   form.addEventListener("submit",event=>{event.preventDefault();apply(item.key,input.value);});panel.append(form);
-  }
-  panel.append(button("입력 안 함","skip-button",()=>apply(item.key,"")));
+  drawSidebar(list);
  }
  async function search() {
   const version=++renderVersion,status=el("guided-results-status");
   lists=null;showHidden=false;shown={local:LIST_STEP,national:LIST_STEP,other:LIST_STEP,hidden:LIST_STEP};
   el("result-lists").replaceChildren();
   if(!answers.purpose && !query) {status.textContent="지원 분야를 고르거나 검색해 보세요. 조건은 입력하지 않아도 돼요.";return;}
+  if(answers.purpose==="housing" && housingTab==="notices") {drawNoticesOnly();return;}
+  if(answers.purpose==="housing")el("result-lists").replaceChildren(housingTabs());
   status.textContent="관련 안내를 찾고 있어요.";
   try {
    if(!records) {const response=await fetch("/api/catalog",{credentials:"omit",cache:"no-store"});if(!response.ok) throw new Error("catalog");records=(await response.json()).records;}
@@ -398,6 +443,7 @@ function initializeGuided() {
  }
  function card(item,list) {
   const {row,evidence}=item,f=row.fields,node=make("article",undefined,"benefit-card");
+  if(Array.isArray(row.topics)&&row.topics.length)node.dataset.field=row.topics[0];
   const tags=make("div",undefined,"card-tags");
   for(const tag of cardTags(row,list,answers))tags.append(make("span",tag,"card-tag "+list+(list==="local" && !tag.endsWith(" 전체")?" district":"")));
   const fit=list==="hidden"?null:BFMatch.situationFit(row,answers).label;
@@ -445,18 +491,50 @@ function initializeGuided() {
   if(left)node.append(button(moreText+" · 남은 "+left+"건","more-button",()=>{shown[name]+=LIST_STEP;drawResults();}));
   return node;
  }
+ // Housing: support programs and recruiting notices share one place. The notices come from /api/housing.
+ function housingTabs() {
+  const bar=make("div",undefined,"tabs");bar.setAttribute("role","group");bar.setAttribute("aria-label","주거 안내 종류");
+  for(const [id,label] of [["programs","지원 제도"],["notices","모집 공고"]]) {
+   const tab=button(label,"tab",()=>{housingTab=id;if(id==="notices")drawNoticesOnly();else if(lists)drawResults();else search();});
+   tab.setAttribute("aria-pressed",String(housingTab===id));bar.append(tab);
+  }
+  return bar;
+ }
+ function noticePanel() {
+  const box=make("div",undefined,"notice-panel");
+  const draw=()=>{
+   const shown=visibleNotices(housingData.notices,{region:answers.region||"",showEnded},kstToday());
+   const head=make("div",undefined,"notice-head"),line=make("label",undefined,"side-check"),check=make("input");
+   check.type="checkbox";check.checked=showEnded;check.addEventListener("change",()=>{showEnded=check.checked;draw();});
+   line.append(check,make("span","마감된 공고도 보기"));
+   head.append(make("strong",shown.length+"건 · "+(answers.region?SHORT_REGIONS[answers.region]:"전국")+(showEnded?"":" · 마감 제외")),line);
+   const grid=make("div",undefined,"grid");
+   if(!shown.length)grid.append(make("p","조건에 맞는 공고가 없어요. 지역을 바꾸거나 마감된 공고 보기를 켜 보세요.","meta"));
+   grid.append(...shown.map(({n,state})=>housingCard(n,state)));
+   box.replaceChildren(head,grid,make("p",housingData.notice,"meta"));
+  };
+  if(housingData)draw();
+  else {
+   box.append(make("p","공고를 불러오는 중이에요.","meta"));
+   fetch("/api/housing",{credentials:"omit",cache:"no-store"}).then(r=>{if(!r.ok)throw new Error("housing");return r.json();})
+    .then(value=>{housingData=value;if(box.isConnected)draw();})
+    .catch(()=>box.replaceChildren(make("p","공고를 읽지 못했어요. 잠시 뒤 다시 시도해 주세요.","meta")));
+  }
+  return box;
+ }
+ function drawNoticesOnly() {el("guided-results-status").textContent="";el("result-lists").replaceChildren(housingTabs(),noticePanel());}
  function drawResults() {
   const parts=[],region=answers.region;
   el("guided-results-status").textContent=note;
-  if(answers.purpose==="housing") {
-   // The region goes in the URL hash, which the browser never sends to the server.
-   const link=make("a","모집 중인 임대 공고 보기"+(region?" ("+SHORT_REGIONS[region]+")":""),"link-button");
-   link.href=housingLink(region);parts.push(link);
+  if(answers.purpose==="housing")parts.push(housingTabs());
+  if(answers.purpose==="work") {
+   const link=make("a","국민내일배움카드 훈련과정 찾기 (고용24)","link-button secondary");
+   link.href=TRAINING_URL;link.target="_blank";link.rel="noopener noreferrer";parts.push(link);
   }
-  if(region)parts.push(section("local",SHORT_REGIONS[region]+(answers.district?" "+answers.district:"")+"에서 받는 안내","우리 지역 안내 더 보기"));
+  if(region)parts.push(section("local",SHORT_REGIONS[region]+(answers.district?" "+needList(answers.district).join("·"):"")+"에서 받는 안내","우리 지역 안내 더 보기"));
   else {
    const hint=make("div",undefined,"region-hint");
-   hint.append(make("p","지역을 입력하면 내가 사는 곳의 안내를 먼저 보여 드려요. 입력하지 않아도 전국 안내는 보여요."),button("지역 입력","",()=>{openEditor("region");el("condition-editor").scrollIntoView({block:"nearest"});}));
+   hint.append(make("p","지역을 입력하면 내가 사는 곳의 안내를 먼저 보여 드려요. 입력하지 않아도 전국 안내는 보여요."),button("지역 입력","",()=>focusField("region")));
    parts.push(hint);
   }
   parts.push(section("national","전국 안내","전국 안내 더 보기"));
@@ -482,7 +560,7 @@ function initializeGuided() {
   familyMessage(saved?"":"저장한 가족이 없어요. 계정 화면에서 먼저 등록해 주세요.");
   if(saved)el("family-unlock-password").focus();
  }
- function pick(family) {answers=applyFamily(answers,family.answers);editing=null;adding=false;closeFamily();drawConditions();search();}
+ function pick(family) {answers=applyFamily(answers,family.answers);closeFamily();drawConditions();search();}
  el("use-family").addEventListener("click",openFamily);
  el("close-family").addEventListener("click",closeFamily);
  el("family-unlock-form").addEventListener("submit",async event=>{
@@ -498,17 +576,18 @@ function initializeGuided() {
   finally {submit.disabled=false;}
  });
  function reset() {
-  answers={};query="";editing=null;adding=false;wanted=null;
+  answers={};query="";wanted=null;
   el("search-input").value="";closeFamily();drawConditions();search();
  }
  el("search-form").addEventListener("submit",event=>{event.preventDefault();query=el("search-input").value.trim().slice(0,200);drawConditions();search();});
  el("reset-conditions").addEventListener("click",reset);
- document.addEventListener("keydown",event=>{if(event.key==="Escape" && (editing||adding))closeEditor();});
+ el("open-sidebar").addEventListener("click",()=>{const first=document.querySelector("#condition-form [data-key]");el("sidebar-panel").open=true;(first||el("sidebar-panel")).scrollIntoView({block:"nearest"});first?.focus();});
+ if(window.matchMedia("(max-width:900px)").matches)el("sidebar-panel").open=false;
  el("search-input").value=query;
  el("guided-controls").disabled=false;drawConditions();search();
  // The account screen links here with a random profile ID, never with the person's details.
  const linked=/^#family=([a-zA-Z0-9-]{1,80})$/.exec(location.hash);
  if(linked) {wanted=linked[1];history.replaceState(null,"",location.pathname+location.search);openFamily();}
 }
-if(typeof module!=="undefined"&&module.exports) module.exports={housingLink,cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,applyPassed,timingTag,conditions,saveFamily,familySummary,applyFamily};
+if(typeof module!=="undefined"&&module.exports) module.exports={TRAINING_URL,cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,applyPassed,timingTag,conditions,saveFamily,familySummary,applyFamily};
 if(typeof document!=="undefined") initializeGuided();

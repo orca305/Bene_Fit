@@ -85,3 +85,43 @@ footer.container{padding-top:24px;padding-bottom:32px}
 @media(max-width:700px){.housing-filter{grid-template-columns:1fr}.admin-dl{grid-template-columns:1fr}.admin-table{display:block;overflow-x:auto}}
 .card-tag.timing{background:#f3f6f5;color:#3f4f4c;border-color:#d5dedb;font-weight:600}.card-tag.timing.open,.card-tag.timing.soon{background:#e0f3f0;color:#05524b;border-color:#e0f3f0}.card-tag.timing.passed{background:#eceff0;color:#4d5a57;border-color:#d5dbdc}
 .detail-map-link{margin-left:8px}.complex-table td:first-child{font-weight:600}
+
+/* Search screen: teal stays the brand. A small colour dot marks each field; everything else is quiet.
+   The condition panel is a column of its own against the left edge, full height, and stays while the page scrolls. */
+:root{--f-birth:#e08a62;--f-care:#8f7bc4;--f-housing:#4f86d6;--f-living:#d4a037;--f-finance:#2f9aa6;--f-work:#d46a64;--f-health:#cf5b86;--f-education:#6a69c2;--f-youth:#c79a2c;--f-other:#8a96a1}
+.tiles .tile{display:flex;align-items:center;justify-content:center;gap:9px;min-height:60px;border-radius:14px;font-size:15px}
+.tiles .tile:before{content:"";flex:none;width:9px;height:9px;border-radius:50%;background:var(--accent,#fff)}
+.tile[data-field="birth"]{--accent:var(--f-birth)}.tile[data-field="care"]{--accent:var(--f-care)}.tile[data-field="housing"]{--accent:var(--f-housing)}.tile[data-field="living"]{--accent:var(--f-living)}.tile[data-field="finance"]{--accent:var(--f-finance)}.tile[data-field="work"]{--accent:var(--f-work)}.tile[data-field="health"]{--accent:var(--f-health)}.tile[data-field="education"]{--accent:var(--f-education)}.tile[data-field="youth"]{--accent:var(--f-youth)}.tile[data-field="other"]{--accent:var(--f-other)}
+.mode-row{display:flex;flex-wrap:wrap;gap:10px;margin:18px 0 10px}
+.mode-button{background:#fff;border:2px solid #fff;color:#05524b;font-weight:700;border-radius:999px;min-height:44px;padding:0 22px}.mode-button:hover{background:#e0f3f0}
+.mode-button+.mode-button{background:transparent;color:#fff;border-color:#ffffff80}.mode-button+.mode-button:hover{background:#ffffff1f}
+body:has(#guided-search){padding-left:300px}
+body:has(#guided-search) .container{max-width:none;padding-left:28px;padding-right:28px}
+body:has(#guided-search) .site-header .brand{display:none}body:has(#guided-search) .site-header .container{justify-content:flex-end}
+.side-panel{position:fixed;left:0;top:0;bottom:0;width:300px;overflow-y:auto;background:#fff;border-right:1px solid #dbe9e6;padding:14px 18px 24px;z-index:20}
+.side-brand{margin-bottom:6px}
+.side-panel summary{cursor:pointer;font-weight:700;font-size:16px;padding:14px 0 10px;list-style:none}.side-panel summary span{display:block;font-size:12px;color:#697b72;font-weight:400;margin-top:2px}
+.side-panel summary::-webkit-details-marker{display:none}
+.side-field{margin:0 0 16px}.side-field label,.side-label{display:block;font-size:13px;font-weight:700;color:#3d5955;margin-bottom:6px}
+.side-field select,.side-field input[type=number]{width:100%;min-height:42px}
+.side-check{display:flex;align-items:center;gap:10px;font-weight:400!important;font-size:14px!important;min-height:34px;margin:0!important;color:#23382f!important}.side-check input{width:17px;height:17px;min-height:0;accent-color:#08756c}
+.tag-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.tag{display:inline-flex;align-items:center;gap:2px;background:#e0f3f0;color:#05524b;border-radius:999px;padding:0 4px 0 12px;min-height:32px;font-size:13px;font-weight:600}
+.tag-remove{background:transparent;border:0;color:#05524b;min-height:30px;width:28px;padding:0;font-size:18px;line-height:1;border-radius:50%}.tag-remove:hover{background:#c5e6e0}
+.tag-add,.tag-all{background:#fff;border:1px dashed #9cc9c2;color:#08756c;border-radius:999px;min-height:32px;padding:0 12px;font-size:13px;font-weight:600}.tag-add:hover,.tag-all:hover{background:#f0f7f5}
+.tag-list{margin-top:8px;border:1px solid #dbe9e6;border-radius:12px;padding:6px 12px 8px;background:#fafcfb;max-height:260px;overflow-y:auto}
+.tag-list .tag-all{margin:6px 6px 4px 0}
+.field-help{font-size:12px;color:#697b72;line-height:1.6;margin:6px 0 0}
+.side-panel .reset-button{width:100%;margin-top:4px}
+.results{padding-top:24px}
+.results .chips{margin-bottom:14px}.results .chip{background:#fff;border:1px solid #cfe3de}
+.results .grid{grid-template-columns:repeat(auto-fill,minmax(330px,1fr))}
+.tabs{display:inline-flex;gap:4px;background:#e4efec;border-radius:999px;padding:4px;margin:0 0 20px}
+.tab{background:transparent;border:0;color:#3d5955;font-weight:600;border-radius:999px;min-height:40px;padding:0 20px}.tab:hover{background:#d3e6e1}
+.tab[aria-pressed="true"]{background:#fff;color:#05524b;box-shadow:0 1px 3px #0b24211f}
+.notice-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:0 0 16px}
+.region-hint{margin:0 0 28px}
+.benefit-card{position:relative}
+.benefit-card[data-field]:after{content:"";position:absolute;top:18px;right:18px;width:9px;height:9px;border-radius:50%;background:var(--accent)}
+.benefit-card[data-field="birth"]{--accent:var(--f-birth)}.benefit-card[data-field="care"]{--accent:var(--f-care)}.benefit-card[data-field="housing"]{--accent:var(--f-housing)}.benefit-card[data-field="living"]{--accent:var(--f-living)}.benefit-card[data-field="finance"]{--accent:var(--f-finance)}.benefit-card[data-field="work"]{--accent:var(--f-work)}.benefit-card[data-field="health"]{--accent:var(--f-health)}.benefit-card[data-field="education"]{--accent:var(--f-education)}.benefit-card[data-field="youth"]{--accent:var(--f-youth)}.benefit-card[data-field="other"]{--accent:var(--f-other)}
+@media(max-width:900px){body:has(#guided-search){padding-left:0}.side-panel{position:static;width:auto;border-right:0;border-bottom:1px solid #dbe9e6}body:has(#guided-search) .site-header .brand{display:flex}body:has(#guided-search) .container{padding-left:20px;padding-right:20px}.side-brand{display:none}}

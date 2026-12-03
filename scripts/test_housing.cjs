@@ -54,9 +54,8 @@ const rows=[row("1",{apply_end:"2000-01-01"}),row("2"),row("3",{source_gone:true
 const lists=listResults(rows,{purpose:"housing"},null,"주거");
 assert.deepEqual(lists.national.map(x=>x.row.id),["2","1"],"ended period last, nothing dropped");
 assert.deepEqual(lists.hidden.map(x=>x.row.id),["3"]);
-const {housingLink}=require("../web/guided.js");
-assert.equal(housingLink("대전광역시"),"/housing#region="+encodeURIComponent("대전광역시"));
-assert.equal(housingLink(undefined),"/housing");
+const {TRAINING_URL}=require("../web/guided.js");
+assert.ok(TRAINING_URL.startsWith("https://www.work24.go.kr/"));
 const {REGIONS}=require("../web/app.js");
 assert.ok(REGIONS.includes("대전광역시"),"guided region names match the housing filter");
 console.log("housing ok");

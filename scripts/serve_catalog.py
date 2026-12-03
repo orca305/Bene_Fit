@@ -20,13 +20,15 @@ from guided_ui import guided_body, family_body
 from pg_db import connect as pg_connect, wait_for_database
 from pg_catalog import records as pg_records, coverage as pg_coverage
 from deadlines import catalog_fields
+from categories import classify
 WEB = Path(__file__).resolve().parents[1] / 'web'
 REFRESH_STATUS = Path(__file__).resolve().parents[1] / 'data/refresh/last-run.json'
 # The daily run can start late, so only two missed days count as stale.
 STALE_AFTER = dt.timedelta(hours=48)
 SEMANTIC_PURPOSES = {'birth':'출산 육아 양육 지원', 'elder':'생활 돌봄 요양 지원',
     'housing':'주거 임대 보증금 지원', 'living':'생활비 생계 지원', 'work':'취업 창업 지원',
-    'medical':'건강 의료비 지원', 'education':'교육 장학금 지원'}
+    'medical':'건강 의료비 지원', 'education':'교육 장학금 지원',
+    'finance':'대출 융자 이자 지원 서민금융', 'youth':'청년 지원 청년정책', 'other':'기타 지원'}
 SEMANTIC_INTENTS = {
     'housing': {'rent':'월세 주거비 주거급여 지원', 'deposit':'임대보증금 전세자금 지원',
                 'public':'공공임대 국민임대 행복주택 공급', 'repair':'집수리 주택개량 주거환경 개선 지원'},
@@ -76,7 +78,7 @@ def local_request(handler):
     return handler.client_address[0] in ('127.0.0.1','::1') and host in ('127.0.0.1','localhost','::1') and not proxied
 
 
-HOUSING_BODY='''<h1>임대 공고</h1><p class="lead">LH·마이홈에서 수집한 임대주택 공고예요. 고른 지역은 이 화면에서만 쓰고 서버로 보내지 않아요.</p>
+HOUSING_BODY='''<h1>주택 공고</h1><p class="lead">LH·마이홈·청약홈에서 수집한 임대·분양 공고예요. 고른 지역은 이 화면에서만 쓰고 서버로 보내지 않아요.</p>
 <form class="search-form housing-filter"><div><label for="housing-region">지역</label><select id="housing-region"><option value="">전체 지역</option></select></div>
 <div><label for="housing-kind">공급 유형</label><select id="housing-kind"><option value="">전체 유형</option></select></div>
 <div><label class="storage-option"><input type="checkbox" id="housing-ended"><span>마감된 공고도 보기</span></label></div></form>
@@ -115,12 +117,12 @@ def safe_link(url, label, button=False):
 
 def layout(title, body, active="/", wide=False):
     nav = ""
-    for path,label in (("/", "혜택 찾기"), ("/housing", "주택 공고"), ("/account", "계정")):
+    for path,label in (("/", "혜택 찾기"), ("/account", "계정")):
         current = ' class="active" aria-current="page"' if active == path else ""
         nav += f'<a href="{path}"{current}>{label}</a>'
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><meta name="description" content="내 조건에 맞는 생활 혜택을 발견하는 Bene_Fit">
-<title>{esc(title)} · Bene_Fit</title><link rel="stylesheet" href="/styles.css"><script src="/profile_crypto.js" defer></script><script src="/app.js" defer></script><script src="/guided.js" defer></script><script src="/family.js" defer></script><script src="/rules.js" defer></script>
+<title>{esc(title)} · Bene_Fit</title><link rel="stylesheet" href="/styles.css"><script src="/profile_crypto.js" defer></script><script src="/app.js" defer></script><script src="/housing.js" defer></script><script src="/guided.js" defer></script><script src="/family.js" defer></script><script src="/rules.js" defer></script>
 </head><body><header class="site-header"><div class="container"><a class="brand" href="/"><span class="logo">BF</span><span>Bene<em>_Fit</em></span></a>
 <nav aria-label="주요 메뉴">{nav}</nav></div></header>
 <main class="{"wide" if wide else "wrap"}">{body}</main>
@@ -335,7 +337,7 @@ class Handler(BaseHTTPRequestHandler):
                         records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} | owners.get(row.get("id"),{}) |
                             ({"source_missing":True} if row.get("id") in gone else {}) |
                             ({"source_gone":True} if row.get("id") in long_gone else {}) |
-                            catalog_fields(row["fields"].get("deadline")) |
+                            catalog_fields(row["fields"].get("deadline")) | {"topics":classify(row["fields"],row.get("source"))} |
                             {"fields":{k:v for k,v in row["fields"].items() if k in fields},
                              "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})
                     return self.respond(200,json.dumps({"records":records},ensure_ascii=False),"application/json; charset=utf-8")

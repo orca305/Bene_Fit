@@ -4,26 +4,29 @@ from html import escape
 
 def guided_body(query=""):
     return f"""<section id="guided-search" data-query="{escape(query,quote=True)}">
+<aside class="side-panel"><a class="brand side-brand" href="/"><span class="logo">BF</span><span>Bene<em>_Fit</em></span></a>
+<details id="sidebar-panel" open><summary>조건 직접 설정 <span>모두 선택이에요</span></summary>
+<form id="condition-form" onsubmit="return false"></form>
+<button type="button" id="reset-conditions" class="reset-button">모두 지우기</button></details></aside>
+<div class="search-main">
 <div class="hero-band"><div class="container">
 <h1 id="headline" aria-live="polite">어떤 지원을 찾아볼까요?</h1>
 <noscript><div class="note">조건으로 찾으려면 JavaScript가 필요합니다. 개인정보는 서버로 보내지 않습니다.</div></noscript>
 <fieldset id="guided-controls" disabled class="plain-fieldset">
 <div id="purpose-tiles" class="tiles" role="group" aria-label="지원 분야"></div>
-<div class="chips-head"><p class="chips-title">내 조건 · 모두 선택이에요</p><button type="button" id="use-family" class="family-button">저장한 가족으로 찾기</button></div>
-<div id="family-quick" class="editor hidden"><div class="editor-head"><h2>저장한 가족으로 찾기</h2><button type="button" id="close-family" class="text-button">닫기</button></div>
+<div class="mode-row" role="group" aria-label="찾는 방법"><button type="button" id="use-family" class="mode-button">내 설정으로 찾기</button><button type="button" id="open-sidebar" class="mode-button">조건 직접 설정</button></div>
+<div id="family-quick" class="editor hidden"><div class="editor-head"><h2>내 설정으로 찾기</h2><button type="button" id="close-family" class="text-button">닫기</button></div>
 <p id="family-quick-message" role="status"></p>
 <form id="family-unlock-form" class="editor-number hidden"><label for="family-unlock-password" class="visually-hidden">보관 암호</label><input id="family-unlock-password" type="password" minlength="10" maxlength="256" autocomplete="current-password" placeholder="보관 암호" required><button type="submit">잠금 해제</button></form>
 <div id="family-options" class="editor-options"></div><p class="meta"><a href="/account">계정에서 가족 등록·수정</a></p></div>
-<div id="condition-chips" class="chips"></div>
-<div id="condition-editor" class="editor hidden"></div>
-<div class="reset-row"><button type="button" id="reset-conditions" class="reset-button">모두 지우기</button></div>
 <form id="search-form" class="hero-search" role="search"><label for="search-input" class="visually-hidden">제도 이름이나 필요한 도움 검색</label>
 <input id="search-input" type="search" maxlength="200" placeholder="제도 이름이나 필요한 도움 검색"><button type="submit">검색</button></form>
 </fieldset></div></div>
 <div class="container results">
+<div id="condition-chips" class="chips" aria-label="선택한 조건"></div>
 <p id="guided-results-status" role="status" aria-live="polite"></p>
 <div id="result-lists"></div>
-</div></section>"""
+</div></div></section>"""
 
 
 def family_body():

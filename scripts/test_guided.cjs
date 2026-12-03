@@ -382,6 +382,33 @@ async function main() {
  assert.equal(loaded[2].answers.housingNeed,"rent");assert.equal(loaded[2].answers.tenure,"monthly");
  assert.ok(!Object.hasOwn(loaded[0].answers,"age"));
  assert.throws(()=>cleanFamilies({version:1,families:[{id:"../bad"}]}));
+ {
+  // The ten fields: a program the server tagged with the chosen field ranks even when its words do not match.
+  const rows=[{id:"a",source:"gov24",fields:{name:"서민 대출 이자 지원"},topics:["finance","housing"]},{id:"b",source:"gov24",fields:{name:"농기계 임대"},topics:["other"]}];
+  assert.deepEqual(ids(guidedCandidates(rows,{role:"self",purpose:"finance"})),["a"]);
+  assert.deepEqual(ids(guidedCandidates(rows,{role:"self",purpose:"other"})),["b"]);
+  for(const purpose of ["finance","youth","other"]) assert.ok(Array.isArray(questions({role:"self",purpose})), purpose);
+  assert.equal(cleanAnswers({role:"self",purpose:"youth"}).purpose,"youth");
+ }
+ {
+  // Several kinds of help can be chosen at once: one stays text, more become a list; unknown values drop out.
+  assert.equal(cleanAnswers({purpose:"housing",housingNeed:["rent"]}).housingNeed,"rent");
+  assert.deepEqual(cleanAnswers({purpose:"housing",housingNeed:["rent","deposit","rent","bad"]}).housingNeed,["rent","deposit"]);
+  assert.equal(cleanAnswers({purpose:"housing",housingNeed:["bad"]}).housingNeed,undefined);
+  assert.equal(semanticParams({purpose:"housing",housingNeed:["rent","deposit"]}).toString(),"purpose=housing");
+  const rows=[{id:"rent",fields:{name:"월세 지원"}},{id:"deposit",fields:{name:"전세 보증금 지원"}},{id:"repair",fields:{name:"집수리 지원"}}];
+  assert.deepEqual(ids(guidedCandidates(rows,{purpose:"housing",housingNeed:["rent","deposit"]})).sort(),["deposit","rent"]);
+  const item=conditions({purpose:"housing",housingNeed:["rent","deposit"]}).find(c=>c.key==="housingNeed");
+  assert.equal(item.text,"월세·주거비, 보증금·전세자금");
+  assert.deepEqual(updateAnswers({purpose:"housing"},"housingNeed",["rent","public"]).housingNeed,["rent","public"]);
+ }
+ {
+  // Several districts of the chosen province can be picked; names from another province are dropped.
+  assert.equal(cleanAnswers({region:"대전광역시",district:["서구"]}).district,"서구");
+  assert.deepEqual(cleanAnswers({region:"대전광역시",district:["서구","유성구","강남구"]}).district,["서구","유성구"]);
+  assert.equal(cleanAnswers({district:["서구"]}).district,undefined);
+  assert.equal(conditions({role:"self",purpose:"housing",region:"대전광역시",district:["서구","동구"]}).find(c=>c.key==="district").text,"동구, 서구");
+ }
  console.log("Guided questions, skipping, missing information, family separation and encrypted family storage: PASS");
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});
