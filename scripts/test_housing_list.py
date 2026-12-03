@@ -37,6 +37,31 @@ def main():
     # Bad dates are reported, not guessed.
     bad = build([('lh-notice', WHEN, {**lh, 'CLSG_DT':'2026.13.40'})])[0]
     assert bad['ends'] == [] and bad['date_problem']
+    # Applyhome sale notices: own identity, supply region spelled out, every date field read, only its own host linked.
+    sale = {'SALE_KIND':'apt', 'HOUSE_MANAGE_NO':'2026000618', 'PBLANC_NO':'2026000618', 'HOUSE_NM':'가나 아파트',
+            'HOUSE_SECD_NM':'APT', 'BSNS_MBY_NM':'다라건설', 'SUBSCRPT_AREA_CODE_NM':'경기', 'HSSPLY_ADRES':'경기도 의왕시 삼동 244-1 일원',
+            'RCRIT_PBLANC_DE':'2026-12-02', 'SPSPLY_RCEPT_BGNDE':'2026-12-14', 'SPSPLY_RCEPT_ENDDE':'2026-12-15', 'RCEPT_BGNDE':'2026-12-16',
+            'RCEPT_ENDDE':'2026-12-17', 'GNRL_RNK2_ETC_GG_ENDDE':'2026-12-19', 'PRZWNER_PRESNATN_DE':'2026-12-23', 'TOT_SUPLY_HSHLDCO':390,
+            'PBLANC_URL':'https://www.applyhome.co.kr/ai/aia/selectAPTLttotPblancDetail.do?houseManageNo=2026000618&pblancNo=2026000618'}
+    result = build([('applyhome', WHEN, sale), ('applyhome', WHEN, {**sale, 'SALE_KIND':'remndr', 'PBLANC_URL':'http://evil.test/x'})])
+    first = next(n for n in result if n['id'] == 'applyhome:apt:2026000618:2026000618')
+    assert first['regions'] == ['경기도'] and first['starts'][0] == '2026-12-14' and first['ends'][-1] == '2026-12-19' and first['published'] == '2026-12-02'
+    assert first['links'] == [{'label':'청약홈 공고', 'url':sale['PBLANC_URL']}] and first['sources'] == ['청약홈']
+    assert first['complexes'][0]['supply'] == 390 and first['complexes'][0]['winners_on'] == '2026-12-23' and len(result) == 2
+    assert next(n for n in result if n['id'].startswith('applyhome:remndr'))['links'] == []
+    # Incheon board posts: only recent recruitment posts with an Incheon address are kept; no dates are invented.
+    import datetime as dt2
+    day = dt2.date(2026, 12, 3)
+    def post(title, written, link=None, se='임대'):
+        link = link or 'https://www.ih.co.kr/main/bbs/bbsMsgDetail.do?msg_seq=' + str(abs(hash(title)))
+        return ('incheon-ih', WHEN, {'sj':title, 'crtYmd':written, 'link':link, 'seNm':se, 'tyNm':'일반임대'})
+    kept = build([post('2026년 천원주택 예비입주자 모집공고', '2026-11-20'), post('2026년 예비입주자 선정결과 안내', '2026-11-20'),
+                  post('행복주택 예비자 동호수 추첨결과', '2026-11-25'), post('옛 입주자 모집 공고', '2026-09-01'),
+                  post('외부 링크 모집공고', '2026-11-20', 'https://evil.test/x'), post('상가 입점자 모집 공고', '2026-12-01')], today=day)
+    assert sorted(n['title'] for n in kept) == ['2026년 천원주택 예비입주자 모집공고', '상가 입점자 모집 공고'], kept
+    one = next(n for n in kept if n['title'].startswith('2026년'))
+    assert one['regions'] == ['인천광역시'] and one['starts'] == [] and one['ends'] == [] and one['published'] == '2026-11-20'
+    assert one['links'][0]['label'] == '인천도시공사 공고' and one['sources'] == ['인천도시공사']
     for url in ['http://www.myhome.go.kr/x', 'https://www.myhome.go.kr.evil.test/x', 'javascript:alert(1)', None]:
         assert myhome_link(url) is None
 

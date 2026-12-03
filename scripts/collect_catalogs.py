@@ -57,7 +57,8 @@ def fetch(source, token, endpoint, params, key, key_param="serviceKey"):
 
 def total_count(value):
     if isinstance(value, dict):
-        for key in ("totalCount", "ALL_CNT"):
+        # odcloud answers a filtered request with matchCount (rows that match) beside totalCount (all rows).
+        for key in ("matchCount", "totalCount", "ALL_CNT"):
             if str(value.get(key, "")).isdigit():
                 return int(value[key])
         for child in value.values():
@@ -76,7 +77,7 @@ def collect(source, endpoint, params, key, page_key, size_key, key_param="servic
     rows, signatures, declared = [], set(), None
     for page in range(1, 1001):
         item = fetch(source, f"page-{page:04}", endpoint,
-                     {**params, page_key:page, size_key:100}, key, key_param)
+                     {**params, page_key:page, size_key:PAGE_SIZE.get(source, 100)}, key, key_param)
         batch = item["records"]
         count = total_count(item["result"].get("response"))
         if declared is None:
@@ -145,6 +146,25 @@ def program_specs():
 # Each is collected in its own folder (the page cache is keyed by parameters) and merged into lh-notice.
 LH_EXTRA_KINDS = ("05", "13", "39")
 LH_EXTRA_PREFIX = "lh-notice-"
+# Applyhome (Korea Real Estate Board) sale notices: one call per kind, merged into the applyhome list.
+APPLYHOME_BASE = "https://api.odcloud.kr/api/ApplyhomeInfoDetailSvc/v1/"
+APPLYHOME_OPERATIONS = {"apt":"getAPTLttotPblancDetail", "urbty":"getUrbtyOfctlLttotPblancDetail",
+                        "remndr":"getRemndrLttotPblancDetail"}
+APPLYHOME_PREFIX = "applyhome-"
+INCHEON_URL = "https://apis.data.go.kr/B552831/ih_v1/slls-posts_v1"
+BIZINFO_URL = "https://apis.data.go.kr/1421000/bizinfo/pblancBsnsService"
+# Rows per page; Incheon refuses more than 30.
+PAGE_SIZE = {"incheon-ih":30}
+# Public-rental waiting lists (MyHome) and construction-rental cut-off scores (LH): one call per province, merged later.
+WAIT_URL = "https://apis.data.go.kr/1613000/HWSPR03/moveWaitStsList"
+CUTLINE_URL = "https://apis.data.go.kr/B552555/lhCsrLsPwiPneScrInfo/getCsrLsPwiPneScrInfo"
+WAIT_PREFIX = "myhome-wait-"
+CUTLINE_PREFIX = "lh-cutline-"
+WAIT_PROVINCES = ("11", "26", "27", "28", "29", "30", "31", "36", "41", "42", "43", "44", "45", "46", "47", "48", "50", "51", "52")
+CUTLINE_PROVINCES = ("서울특별시", "부산광역시", "대구광역시", "인천광역시", "광주광역시", "대전광역시", "울산광역시",
+                     "세종특별자치시", "경기도", "강원특별자치도", "충청북도", "충청남도", "전북특별자치도",
+                     "전라남도", "경상북도", "경상남도", "제주특별자치도")
+PAGE_SIZE.update({WAIT_PREFIX+code:1000 for code in WAIT_PROVINCES})
 
 
 def notice_specs(scope):
@@ -155,7 +175,19 @@ def notice_specs(scope):
                 "LH_NOTICE_SERVICE_KEY","PAGE","PG_SZ","ServiceKey")
     return [("myhome","1613000/HWSPR02/rsdtRcritNtcList",
              {},"MYHOME_SERVICE_KEY","pageNo","numOfRows","serviceKey"),
-            lh("lh-notice","06")] + [lh(LH_EXTRA_PREFIX+kind, kind) for kind in LH_EXTRA_KINDS]
+            lh("lh-notice","06")] + [lh(LH_EXTRA_PREFIX+kind, kind) for kind in LH_EXTRA_KINDS] + [
+            (APPLYHOME_PREFIX+name, APPLYHOME_BASE+operation,
+             {"returnType":"JSON", "cond[RCRIT_PBLANC_DE::GTE]":scope["start"].replace(".", "-")},
+             "APPLYHOME_SERVICE_KEY", "page", "perPage", "serviceKey")
+            for name, operation in APPLYHOME_OPERATIONS.items()] + [
+            ("incheon-ih", INCHEON_URL, {"startCrtrYmd":scope["start"].replace(".", "-"), "endCrtrYmd":scope["end"].replace(".", "-")},
+             "INCHEON_IH_SERVICE_KEY", "pageNo", "numOfRows", "serviceKey"),
+            # Business support notices: stored for later; not shown to people looking for personal benefits.
+            ("bizinfo", BIZINFO_URL, {"dataType":"json"}, "BIZINFO_SERVICE_KEY", "pageNo", "numOfRows", "serviceKey")] + [
+            (WAIT_PREFIX+code, WAIT_URL, {"brtcCode":code}, "MYHOME_SERVICE_KEY", "pageNo", "numOfRows", "serviceKey")
+            for code in WAIT_PROVINCES] + [
+            (CUTLINE_PREFIX+str(i), CUTLINE_URL, {"CNP_NM":name}, "LH_NOTICE_SERVICE_KEY", "pageNo", "numOfRows", "serviceKey")
+            for i, name in enumerate(CUTLINE_PROVINCES)]
 
 
 def year_scope(today):

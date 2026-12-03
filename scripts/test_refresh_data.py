@@ -252,6 +252,35 @@ def lh_kinds():
         refresh.merge_lh_kinds(fresh, notices)
         assert notices['lh-notice']['status'] == 'INCOMPLETE' and len(refresh.load(fresh/'lh-notice'/'catalog.json')) == 1
     print('LH notice kinds merged only when every kind is complete: PASS')
+    with tempfile.TemporaryDirectory() as folder:
+        fresh = Path(folder)
+        done = {'status':'COMPLETE', 'rows':1}
+        for name, items in (('applyhome-apt', [{'HOUSE_MANAGE_NO':'1', 'PBLANC_NO':'1'}]), ('applyhome-urbty', []), ('applyhome-remndr', [{'HOUSE_MANAGE_NO':'2', 'PBLANC_NO':'2'}])):
+            refresh.write(fresh/name/'catalog.json', items)
+        notices = {'applyhome-apt':done, 'applyhome-urbty':done, 'applyhome-remndr':done}
+        refresh.merge_applyhome(fresh, notices)
+        rows = refresh.load(fresh/'applyhome'/'catalog.json')
+        assert [(r['SALE_KIND'], r['HOUSE_MANAGE_NO']) for r in rows] == [('apt', '1'), ('remndr', '2')] and notices['applyhome']['status'] == 'COMPLETE'
+        assert set(refresh.migrate_postgres.notice_groups('incheon-ih', [{'link':'https://www.ih.co.kr/a'}, {'link':'https://www.ih.co.kr/b'}])) == {'https://www.ih.co.kr/a', 'https://www.ih.co.kr/b'}
+        assert set(refresh.migrate_postgres.notice_groups('bizinfo', [{'pblancId':'P1', 'inqireCo':'1'}, {'pblancId':'P2'}])) == {'P1', 'P2'}
+        for prefix, name in (('myhome-wait-', 'myhome-wait'), ('lh-cutline-', 'lh-cutline')):
+            refresh.write(fresh/(prefix+'1')/'catalog.json', [{'hsmpSn':1, 'suplyTyNm':'a', 'PAN_ID':'P'}])
+            refresh.write(fresh/(prefix+'2')/'catalog.json', [])
+            region = {prefix+'1':done, prefix+'2':done}
+            refresh.merge_provinces(fresh, region, name, prefix)
+            assert region[name]['status'] == 'COMPLETE' and region[name]['rows'] == 1
+            region[prefix+'2'] = {'status':'INCOMPLETE'}
+            refresh.merge_provinces(fresh, region, name, prefix)
+            assert region[name]['status'] == 'INCOMPLETE', 'one failed province makes the whole list incomplete'
+        assert len(refresh.migrate_postgres.notice_groups('myhome-wait', [{'hsmpSn':1, 'suplyTyNm':'a', 'styleNm':'1', 'drwtUnit':'2'}, {'hsmpSn':2}])) == 2
+        assert refresh.merge_notices('bizinfo', [{'pblancId':'P1', 'inqireCo':'1', 'pblancNm':'a'}], [{'pblancId':'P1', 'inqireCo':'9', 'pblancNm':'a'}])[1]['changed'] == set(), 'view counts do not count as a change'
+        assert refresh.merge_notices('bizinfo', [{'pblancId':'P1', 'inqireCo':'1', 'pblancNm':'a'}], [{'pblancId':'P1', 'inqireCo':'9', 'pblancNm':'b'}])[1]['changed'] == {'P1'}
+        key = refresh.migrate_postgres.notice_groups('applyhome', rows)
+        assert set(key) == {'apt:1:1', 'remndr:2:2'}
+        notices = {'applyhome-apt':done, 'applyhome-urbty':{'status':'INCOMPLETE'}, 'applyhome-remndr':done}
+        refresh.merge_applyhome(fresh, notices)
+        assert notices['applyhome']['status'] == 'INCOMPLETE'
+    print('Applyhome kinds merged into one list, tagged by kind: PASS')
 
 
 if __name__ == '__main__':

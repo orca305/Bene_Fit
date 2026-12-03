@@ -19,7 +19,7 @@ KNOWLEDGE = ROOT / 'data/knowledge/knowledge.sqlite'
 CATALOG = ROOT / 'data/normalized/catalog.sqlite'
 # Collected files, including the housing notice lists the database must match.
 HOUSING = ROOT / 'data/collection'
-NOTICE_PROVIDERS = ('myhome', 'lh-notice')
+NOTICE_PROVIDERS = ('myhome', 'lh-notice', 'applyhome', 'incheon-ih', 'bizinfo', 'myhome-wait', 'lh-cutline')
 NS = uuid.uuid5(uuid.NAMESPACE_URL, 'https://github.com/orca305/Bene_Fit')
 
 
@@ -41,6 +41,16 @@ def notice_groups(provider, rows):
     for row in rows:
         if provider == 'myhome':
             key = f"{row['pblancId']}:{row['houseSn']}"
+        elif provider == 'applyhome':
+            key = f"{row['SALE_KIND']}:{row['HOUSE_MANAGE_NO']}:{row['PBLANC_NO']}"
+        elif provider == 'incheon-ih':
+            key = row['link']
+        elif provider == 'bizinfo':
+            key = row['pblancId']
+        elif provider == 'myhome-wait':
+            key = ':'.join(str(row.get(k, '')) for k in ('hsmpSn', 'suplyTyNm', 'styleNm', 'drwtUnit'))
+        elif provider == 'lh-cutline':
+            key = ':'.join(str(row.get(k, '')) for k in ('PAN_ID', 'SBD_LGO_NO', 'LTST_NM', 'RQS_TP_NM', 'SPL_TP_NM'))
         else:
             key = ':'.join(str(row.get(k, '')) for k in
                 ('PAN_ID','UPP_AIS_TP_CD','AIS_TP_CD','SPL_INF_TP_CD','CCR_CNNT_SYS_DS_CD'))
@@ -49,7 +59,9 @@ def notice_groups(provider, rows):
 
 
 def collected_notices(provider):
-    return json.loads((HOUSING / provider / 'catalog.json').read_text(encoding='utf-8'))
+    """A provider that was never collected has no list yet."""
+    path = HOUSING / provider / 'catalog.json'
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else []
 
 
 def latest_notices(pg, provider):
@@ -96,7 +108,8 @@ def copy_data(pg):
         if set(records) != {rid for _, rid, _, _, _ in docs}:
             raise ValueError('Catalog and knowledge records differ')
         labels = {'gov24':'정부24', 'welfare-central':'복지로 중앙부처', 'welfare-local':'복지로 지자체',
-                  'myhome':'마이홈 임대주택 공고', 'lh-notice':'LH 임대 공고'}
+                  'myhome':'마이홈 임대주택 공고', 'lh-notice':'LH 임대 공고', 'applyhome':'청약홈 분양 공고', 'incheon-ih':'인천도시공사 공고', 'bizinfo':'기업마당 지원사업 공고',
+                  'myhome-wait':'마이홈 예비입주자 대기현황', 'lh-cutline':'LH 건설임대 당첨 합격점수'}
         housing = {provider:collected_notices(provider) for provider in NOTICE_PROVIDERS}
         counts = Counter(r['source'] for r in records.values())
         counts.update({s:len(rows) for s, rows in housing.items()})

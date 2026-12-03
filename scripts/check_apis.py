@@ -15,7 +15,13 @@ BASE = "https://apis.data.go.kr/"
 KEYS = ("DATA_GO_KR_SERVICE_KEY", "GOV24_SERVICE_KEY",
         "WELFARE_CENTRAL_SERVICE_KEY", "WELFARE_LOCAL_SERVICE_KEY",
         "MYHOME_SERVICE_KEY", "LH_NOTICE_SERVICE_KEY",
-        "LH_DETAIL_SERVICE_KEY", "LH_SUPPLY_SERVICE_KEY")
+        "LH_DETAIL_SERVICE_KEY", "LH_SUPPLY_SERVICE_KEY",
+        # Sources not collected yet, or whose own key is kept separate; an empty value falls back to the common key.
+        "YOUTH_CENTER_API_KEY", "APPLYHOME_SERVICE_KEY", "INCHEON_IH_SERVICE_KEY", "JEONBUK_JBDC_SERVICE_KEY",
+        "BIZINFO_SERVICE_KEY", "HUG_DUNDUN_SERVICE_KEY", "NAVER_MAPS_CLIENT_ID", "NAVER_MAPS_CLIENT_SECRET",
+        # Work24 (Employment Information Service): every service has its own key.
+        "WORK24_RECRUIT_KEY", "WORK24_HRD_KEY", "WORK24_JOBSEEKER_PROGRAM_KEY", "WORK24_YOUTH_SME_KEY", "WORK24_JOBINFO_KEY", "WORK24_APPRENTICE_KEY",
+        )
 
 
 def settings():
@@ -52,7 +58,7 @@ def records(value):
             if found:
                 return found
     if isinstance(value, dict):
-        for name in ("data", "dsList", "dsList01", "dsSbd", "dsSplScdl", "dsAhflInfo", "dsEtcInfo", "item"):
+        for name in ("data", "dsList", "dsList01", "dsSbd", "dsSplScdl", "dsAhflInfo", "dsEtcInfo", "item", "posts"):
             rows = value.get(name)
             if isinstance(rows, list):
                 return [x for x in rows if isinstance(x, dict)]
@@ -95,10 +101,13 @@ def parse(body):
 
 
 def api_error(value):
+    # NODATA_ERROR means the query matched nothing (a region without rows), not a failure.
+    if isinstance(value, dict) and str(value.get("resultCode")) == "03" and value.get("resultMsg") == "NODATA_ERROR":
+        return None
     if isinstance(value, list):
         return next((error for x in value if (error := api_error(x))), None)
     if isinstance(value, dict):
-        for name, allowed in (("resultCode", ("0", "00", "000", "NORMAL_SERVICE")),
+        for name, allowed in (("resultCode", ("0", "00", "000", "200", "NORMAL_SERVICE")),
                               ("SS_CODE", ("Y",)), ("errCd", ("0",)),
                               ("code", ("0", "200"))):
             if name in value and str(value[name]) not in allowed:

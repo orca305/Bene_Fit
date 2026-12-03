@@ -41,8 +41,9 @@ VOLATILE = {'gov24-list':('조회수',), 'welfare-central':('inqNum',), 'welfare
 TIMED = ('gov24-list', 'welfare-central', 'welfare-local')
 WELFARE = ('welfare-central', 'welfare-local')
 # Row numbers and totals of one response are not notice content.
-NOTICE_VOLATILE = {'lh-notice':('RNUM', 'ALL_CNT')}
-NOTICE_REQUESTS = 40
+# Fields that change without the notice changing (row numbers, view counts) never count as an update.
+NOTICE_VOLATILE = {'lh-notice':('RNUM', 'ALL_CNT'), 'bizinfo':('inqireCo',)}
+NOTICE_REQUESTS = 200
 # Daily detail requests for programs that never had one. The published development limits are
 # 100 (central) and 1,000 (local) requests a day; lists and changed programs use some of them.
 BACKFILL = {'welfare-central':75, 'welfare-local':500}
@@ -114,6 +115,31 @@ def collect_notices(fresh, summary):
             summary['notices'][spec[0]] = {'status':'INCOMPLETE', 'reason':str(error)}
         print(spec[0], summary['notices'][spec[0]].get('rows', 'incomplete'), flush=True)
     merge_lh_kinds(fresh, summary['notices'])
+    merge_applyhome(fresh, summary['notices'])
+    merge_provinces(fresh, summary['notices'], 'myhome-wait', collection.WAIT_PREFIX)
+    merge_provinces(fresh, summary['notices'], 'lh-cutline', collection.CUTLINE_PREFIX)
+
+
+def merge_provinces(fresh, notices, name, prefix):
+    """One call per province becomes one list; a failed province makes the whole list incomplete so nothing is dropped."""
+    parts = [key for key in notices if key.startswith(prefix)]
+    if not parts or any(notices[key].get('status') != 'COMPLETE' for key in parts):
+        notices[name] = {'status':'INCOMPLETE', 'reason':name + ' provinces incomplete'}
+        return
+    rows = [row for key in parts for row in load(fresh/key/'catalog.json')]
+    write(fresh/name/'catalog.json', rows)
+    notices[name] = {'status':'COMPLETE', 'rows':len(rows), 'provinces':len(parts)}
+
+
+def merge_applyhome(fresh, notices):
+    """The three applyhome calls become one list; each row says which kind it came from. One failure skips it."""
+    names = [collection.APPLYHOME_PREFIX+name for name in collection.APPLYHOME_OPERATIONS]
+    if any(notices.get(name, {}).get('status') != 'COMPLETE' for name in names):
+        notices['applyhome'] = {'status':'INCOMPLETE', 'reason':'applyhome kinds incomplete'}
+        return
+    rows = [{**row, 'SALE_KIND':name[len(collection.APPLYHOME_PREFIX):]} for name in names for row in load(fresh/name/'catalog.json')]
+    write(fresh/'applyhome'/'catalog.json', rows)
+    notices['applyhome'] = {'status':'COMPLETE', 'rows':len(rows), 'kinds':list(collection.APPLYHOME_OPERATIONS)}
 
 
 def merge_lh_kinds(fresh, notices):
@@ -335,7 +361,7 @@ def prepare(batch, allow_shrink=False, live_root=ROOT):
     notices = {}
     for provider in migrate_postgres.NOTICE_PROVIDERS:
         status = summary.get('notices', {}).get(provider, {}).get('status')
-        old = load(live/provider/'catalog.json')
+        old = load(live/provider/'catalog.json') if (live/provider/'catalog.json').exists() else []
         new = load(fresh/provider/'catalog.json') if status == 'COMPLETE' else []
         # An empty answer for a list that had notices is treated as a source problem.
         if status != 'COMPLETE' or (old and not new):

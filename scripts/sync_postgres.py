@@ -52,8 +52,15 @@ def notice_pending(db):
     return result
 
 
+SOURCE_NAMES = {'applyhome':'청약홈 분양 공고', 'incheon-ih':'인천도시공사 공고', 'bizinfo':'기업마당 지원사업 공고',
+                'myhome-wait':'마이홈 예비입주자 대기현황', 'lh-cutline':'LH 건설임대 당첨 합격점수'}
+
+
 def add_notices(db, notices, secrets):
     """Append one snapshot per new or changed notice. Mapping to a program stays a manual review."""
+    # A source added after the first import needs its code row before records can point at it.
+    for provider in {notice[0] for notice in notices} & SOURCE_NAMES.keys():
+        insert(db,'data_src','cd,nm',(provider,SOURCE_NAMES[provider]))
     counts=Counter(notice[0] for notice in notices)
     # The database clock orders snapshots; the host clock may differ from the container.
     now=db.execute('SELECT clock_timestamp()').fetchone()[0]
