@@ -11,6 +11,9 @@ async function main() {
  assert.equal(semanticParams({purpose:"medical",medicalNeed:"cost",housingNeed:"rent"}).toString(),"purpose=medical");
  assert.equal(semanticParams({purpose:"living",housingNeed:"repair"},"요금").get("intent"),null);
  assert.deepEqual(cleanAnswers({age:"",months:null,children:0,order:0,income:999,region:"unknown"}),{children:0});
+ {const yq=questions({purpose:"youth",role:"self"}).map(q=>q.key);assert.ok(["marriage","workState","schooling"].every(k=>yq.includes(k)));
+  assert.deepEqual(cleanAnswers({purpose:"youth",marriage:"single",schooling:"enrolled",income:1}),{purpose:"youth",marriage:"single",schooling:"enrolled"});
+  assert.ok(!questions({purpose:"youth",role:"household"}).some(q=>q.key==="marriage"));}
  const general=questions({});assert.ok(general.every(q=>!q.required));
  assert.ok(!general.some(q=>q.key==="age"));
  const expected={housing:["housingNeed","tenure"],living:["livingNeed"],work:["workNeed","workState"],medical:["medicalNeed"],education:["educationStage","educationNeed"]};
@@ -216,7 +219,7 @@ async function main() {
   assert.deepEqual(updateAnswers({purpose:"housing",age:29},"role","child"),{role:"child",purpose:"housing",age:29});
   assert.equal(updateAnswers(full,"role","").age,29);
   assert.deepEqual(updateAnswers(full,"region","서울특별시"),{role:"self",purpose:"housing",region:"서울특별시",age:29,housingNeed:"rent",tenure:"monthly"});
-  assert.deepEqual(updateAnswers(full,"purpose","work"),{role:"self",purpose:"work",region:"대전광역시",district:"서구",age:29});
+  assert.deepEqual(updateAnswers(full,"purpose","work"),{role:"self",purpose:"work",region:"대전광역시",district:"서구",age:29,tenure:"monthly"});
   assert.ok(!Object.hasOwn(updateAnswers(full,"purpose","birth"),"age"));
   assert.ok(!Object.hasOwn(updateAnswers(full,"age",""),"age"));
   assert.equal(updateAnswers(full,"age","41").age,41);
@@ -225,7 +228,7 @@ async function main() {
   const chips=conditions(full);
   assert.ok(chips.every(c=>c.label && c.key!=="purpose"));
   assert.deepEqual(chips.filter(c=>c.value!==undefined).map(c=>[c.label,c.text]),[["대상","나"],["지역","대전광역시"],["시·군·구","서구"],["나이","만 29세"],["필요한 도움","월세·주거비"],["거주 형태","월세"]]);
-  assert.ok(conditions({purpose:"housing"}).filter(c=>!c.core).every(c=>c.key==="tenure"));
+  assert.ok(conditions({purpose:"housing"}).filter(c=>!c.core).every(c=>["tenure","marriage","workState","schooling"].includes(c.key)));
   for(const purpose of ["birth","elder","housing","living","work","medical","education"])
    assert.ok(conditions({role:"self",purpose,region:"대전광역시",stage:"born",care:"single"}).every(c=>c.label),purpose);
  }
@@ -366,7 +369,7 @@ async function main() {
   assert.deepEqual(cleanAnswers({groups:["disabled","none"]}).groups,["none"]);
   assert.ok(!Object.hasOwn(cleanAnswers({groups:[]}),"groups") && !Object.hasOwn(cleanAnswers({groups:"disabled"}),"groups"));
   // Never saved with a family, never sent, and not carried to another person.
-  assert.ok(!Object.hasOwn(cleanFamilies({version:1,families:[{id:"g",answers:{role:"self",groups:["disabled"]}}]})[0].answers,"groups"));
+  assert.deepEqual(cleanFamilies({version:1,families:[{id:"g",answers:{role:"self",groups:["disabled"],marriage:"single",workState:"seeking",income:5}}]})[0].answers,{role:"self",groups:["disabled"],marriage:"single",workState:"seeking"});
   assert.ok(!semanticParams({purpose:"living",groups:["disabled"]}).toString().includes("disabled"));
   assert.ok(!Object.hasOwn(updateAnswers({role:"self",groups:["disabled"]},"role","parent"),"groups"));
   assert.deepEqual(updateAnswers({purpose:"living",groups:["disabled"]},"purpose","work").groups,["disabled"]);

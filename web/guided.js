@@ -14,6 +14,8 @@ const DETAIL_OPTIONS={
  workState:[["employed","근무 중"],["seeking","일하지 않으며 구직 중"],["self_employed","자영업·사업 운영"],["student","재학 중"],["other","기타"]],
  medicalNeed:[["cost","의료비·치료비"],["checkup","건강검진·예방"],["rehab","재활·보조기기"],["care","간병·돌봄"],["other","기타"]],
  educationStage:[["preschool","취학 전"],["primary","초등학교"],["secondary","중학교·고등학교"],["university","대학교·대학원"],["adult","성인·평생교육"],["other","기타"]],
+ marriage:[["single","미혼"],["married","결혼·신혼"],["other","기타"]],
+ schooling:[["enrolled","대학·대학원 재학"],["graduated","졸업·수료"],["leave","휴학·중퇴"],["other","기타"]],
  educationNeed:[["tuition","학비·등록금"],["scholarship","장학금"],["supplies","교재·학습·교육비"],["training","평생교육·훈련"],["other","기타"]]
 };
 const PURPOSE_FIELDS={birth:["stage","months","order","children","care","recognized"],elder:["cohabitation","need"],
@@ -38,6 +40,8 @@ function pickDistrict(row,a) {
  const names=needList(a.district);
  return names.length<2?names[0]:names.find(name=>BFMatch.regionStatus(row,a.region,name)==="same")||names[0];
 }
+// Facts about the person that the account page can save; they apply to every search topic.
+const PROFILE_FIELDS=["marriage","workState","schooling","tenure"];
 const NEED_KEYS=["housingNeed","livingNeed","workNeed","medicalNeed","educationNeed","need"];
 const NEED_OPTIONS={...Object.fromEntries(Object.entries(DETAIL_OPTIONS).filter(([key])=>NEED_KEYS.includes(key)).map(([key,options])=>[key,options.map(([value])=>value)])),need:["daily","medical","living","housing"]};
 const needList=value=>value===undefined||value===null||value===""?[]:Array.isArray(value)?value:[value];
@@ -67,7 +71,7 @@ function cleanAnswers(input={}) {
  }
  if(cleanGroups(input.groups).length)out.groups=cleanGroups(input.groups);
  if(out.purpose) {
-  const allowed=new Set(["role","purpose","region","district","age","groups",...PURPOSE_FIELDS[out.purpose]]);
+  const allowed=new Set(["role","purpose","region","district","age","groups",...PROFILE_FIELDS,...PURPOSE_FIELDS[out.purpose]]);
   for(const key of Object.keys(out))if(!allowed.has(key))delete out[key];
  }
  if(out.role==="household" || out.purpose==="birth")delete out.age;
@@ -75,7 +79,7 @@ function cleanAnswers(input={}) {
   if(out.stage==="expecting")delete out.months;
   if(out.care!=="single")delete out.recognized;
  }
- if(out.role==="household") {delete out.workState;delete out.educationStage;delete out.cohabitation;}
+ if(out.role==="household") {delete out.workState;delete out.educationStage;delete out.marriage;delete out.schooling;delete out.cohabitation;}
  return out;
 }
 function questions(input={}) {
@@ -108,6 +112,14 @@ function questions(input={}) {
  if(a.purpose==="work") {
   list.push(detail("workNeed","취업·창업과 관련해 어떤 도움이 필요한가요?","지원 종류에 맞는 안내를 먼저 찾습니다. 실업급여 등 개별 제도의 수급 조건을 판정하지는 않아요.","search_intent"));
   if(a.role!=="household")list.push(detail("workState",person+"의 현재 활동 상황은 어떤가요?","선택한 한 사람의 상황입니다. 재학과 근무가 겹치는 등 맞는 항목이 없으면 건너뛰어도 됩니다. 고용보험 가입 여부를 대신 판단하지 않아요."));
+ }
+ // About the person, whatever the topic: the account page saves these, and they only reorder results.
+ if(a.role!=="household") {
+  const extra=[
+   detail("marriage",person+"의 혼인 상태는 어떤가요?","신혼·미혼으로 나뉘는 안내를 구분하는 데 써요. 선택 정보이며 건너뛰어도 됩니다."),
+   detail("workState",person+"의 현재 활동 상황은 어떤가요?","취업 준비·재직 등으로 나뉘는 안내를 구분하는 데 써요. 고용보험 가입 여부를 대신 판단하지 않아요."),
+   detail("schooling",person+"의 학업 상태는 어떤가요?","재학·졸업 여부로 나뉘는 안내를 구분하는 데만 써요. 학교명과 성적은 묻지 않아요.")];
+  for(const q of extra)if(!list.some(x=>x.key===q.key))list.push(q);
  }
  if(a.purpose==="medical")list.push(detail("medicalNeed","건강·의료 분야에서 어떤 도움이 필요한가요?","진단명·장애 등록·의료기록을 받지 않고 필요한 도움만 구분합니다.","search_intent"));
  if(a.purpose==="education") {
@@ -156,7 +168,7 @@ function cleanFamilies(value) {
  return value.families.slice(0,50).map(item=>{
   if(!item || typeof item.id!=="string" || !/^[a-zA-Z0-9-]{1,80}$/.test(item.id)) throw new Error("INVALID_FAMILY_ID");
   const name=cleanName(item.name);
-  const {groups,...answers}=cleanAnswers(item.answers);
+  const answers=cleanAnswers(item.answers);
   return {id:item.id,...(name?{name}:{}),answers};
  });
 }
@@ -184,7 +196,7 @@ function semanticCandidates(rows,input,hits) {
 const LIST_STEP=6,LIST_LIMIT=20;
 const SHORT_REGIONS={"서울특별시":"서울","부산광역시":"부산","대구광역시":"대구","인천광역시":"인천","전남광주통합특별시":"전남광주","대전광역시":"대전","울산광역시":"울산","세종특별자치시":"세종","경기도":"경기","강원특별자치도":"강원","충청북도":"충북","충청남도":"충남","전북특별자치도":"전북","경상북도":"경북","경상남도":"경남","제주특별자치도":"제주"};
 // Facts about one person never carry over to another person.
-const PERSON_FIELDS=["groups","age","region","district","tenure","workState","educationStage","cohabitation","care","recognized","stage","months","order","children"];
+const PERSON_FIELDS=["groups","age","region","district","tenure","workState","educationStage","marriage","schooling","cohabitation","care","recognized","stage","months","order","children"];
 const NUMBER_FIELDS=["age","months","order","children"];
 // One condition changed on the screen. An empty value means "not entered".
 function updateAnswers(answers,key,value) {
@@ -192,7 +204,7 @@ function updateAnswers(answers,key,value) {
  if(empty)delete next[key];else next[key]=NUMBER_FIELDS.includes(key)?Number(value):value;
  if(key==="role" && before.role && !empty && before.role!==value)for(const field of PERSON_FIELDS)delete next[field];
  if(key==="region" && before.region!==next.region)delete next.district;
- if(key==="purpose" && before.purpose!==next.purpose)for(const field of Object.keys(next))if(!["role","purpose","region","district","age","groups"].includes(field))delete next[field];
+ if(key==="purpose" && before.purpose!==next.purpose)for(const field of Object.keys(next))if(!["role","purpose","region","district","age","groups",...PROFILE_FIELDS].includes(field))delete next[field];
  return cleanAnswers(next);
 }
 // Split candidates into this region's programs, central ones, ones whose region needs checking and hidden ones.
@@ -282,7 +294,7 @@ function cardTags(row,list,input) {
  return [BFMatch.regionNote(row,answers.region,pickDistrict(row,answers))||(!answers.region && known?SHORT_REGIONS[known]:"지역 조건 확인 필요")];
 }
 const TILE_LABELS={housing:"주거",living:"생활비",finance:"금융·대출",birth:"출산·육아",work:"일자리·창업",medical:"건강·의료",education:"교육·장학",elder:"돌봄·생활",youth:"청년",other:"기타"};
-const CHIP_LABELS={groups:"해당 상황",role:"대상",region:"지역",district:"시·군·구",age:"나이",housingNeed:"필요한 도움",tenure:"거주 형태",livingNeed:"필요한 도움",workNeed:"필요한 도움",workState:"활동 상황",medicalNeed:"필요한 도움",educationStage:"교육 단계",educationNeed:"필요한 도움",need:"필요한 도움",cohabitation:"함께 사는 형태",stage:"출산 전·후",months:"생후 개월 수",order:"몇째 자녀",children:"자녀 수",care:"양육 상황",recognized:"한부모 인정"};
+const CHIP_LABELS={groups:"해당 상황",role:"대상",region:"지역",district:"시·군·구",age:"나이",housingNeed:"필요한 도움",tenure:"거주 형태",livingNeed:"필요한 도움",workNeed:"필요한 도움",workState:"활동 상황",marriage:"혼인 상태",schooling:"학업 상태",medicalNeed:"필요한 도움",educationStage:"교육 단계",educationNeed:"필요한 도움",need:"필요한 도움",cohabitation:"함께 사는 형태",stage:"출산 전·후",months:"생후 개월 수",order:"몇째 자녀",children:"자녀 수",care:"양육 상황",recognized:"한부모 인정"};
 // Shown as empty chips when missing; the rest appear under "add a condition".
 const CORE_FIELDS=["groups","role","region","district","age","housingNeed","livingNeed","workNeed","medicalNeed","educationNeed","need","stage"];
 // Add or replace one person from the account form. Answers saved earlier stay unless the person changes.
@@ -290,9 +302,11 @@ function saveFamily(families,entry) {
  const old=families.find(x=>x.id===entry.id),before=old?.answers||{};
  const changedPerson=before.role && entry.role && before.role!==entry.role;
  const answers=changedPerson?{}:{...before};
- for(const key of ["role","region","district","age"]) {
+ for(const key of ["role","region","district","age",...PROFILE_FIELDS]) {
+  if(!Object.hasOwn(entry,key))continue;
   if(entry[key]===""||entry[key]===undefined)delete answers[key];else answers[key]=key==="age"?Number(entry[key]):entry[key];
  }
+ if(Object.hasOwn(entry,"groups")) {if(Array.isArray(entry.groups)&&entry.groups.length)answers.groups=entry.groups;else delete answers.groups;}
  const saved=cleanFamilies({version:1,families:[{id:entry.id,name:entry.name,answers}]})[0];
  const next=old?families.map(x=>x.id===entry.id?saved:x):[...families,saved];
  if(next.length>50)throw new Error("LIMIT");
@@ -316,7 +330,7 @@ function conditions(input) {
  // A saved person can bring an age before a topic is chosen; show it so it can be seen and removed.
  if(answers.age!==undefined && !asked.some(q=>q.key==="age"))asked.push({key:"age",title:"지원받을 분의 만 나이는 얼마인가요?",why:"혜택을 받을 한 사람의 나이입니다. 다른 가족의 나이를 대신 적용하지 않아요.",max:120});
  asked.push({key:"groups",title:"해당하는 상황이 있나요?",multi:true,options:GROUP_OPTIONS,
-  why:"지원받을 분이나 그 가구에 해당하는 것을 모두 골라 주세요. 고르지 않은 대상만을 위한 안내는 숨겨요. 이 답은 이 화면에서만 쓰고 저장하거나 서버로 보내지 않아요."});
+  why:"지원받을 분이나 그 가구에 해당하는 것을 모두 골라 주세요. 고르지 않은 대상만을 위한 안내는 숨겨요. 이 답은 서버로 보내지 않아요. 계속 쓰려면 마이페이지에 저장하세요."});
  return asked.filter(q=>q.key!=="purpose").map(q=>{
   const value=answers[q.key],option=q.options?.find(([key])=>key===value);
   const text=value===undefined?"":q.multi?q.options.filter(([key])=>needList(value).includes(key)).map(([,label])=>label).join(", "):option?option[1]:q.key==="age"?"만 "+value+"세":q.key==="months"?"생후 "+value+"개월":q.key==="order"?value+"번째":value+"명";

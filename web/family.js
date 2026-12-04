@@ -46,10 +46,17 @@ function initializeFamilyManager() {
   select.replaceChildren(blank,...values.map(([value,label])=>{const option=make("option",label);option.value=value;return option;}));
   select.value=chosen||"";
  }
+ const PROFILE_SELECTS=[["member-marriage","marriage"],["member-work","workState"],["member-school","schooling"],["member-tenure","tenure"]];
+ function drawGroups(chosen=[]) {
+  el("member-groups").replaceChildren(...GROUP_OPTIONS.filter(([value])=>value!=="none").map(([value,label])=>{
+   const row=make("label",undefined,"storage-option"),box=make("input");box.type="checkbox";box.value=value;box.checked=chosen.includes(value);
+   row.append(box,document.createTextNode(label));return row;}));
+ }
  function drawFields(answers) {
   options(el("member-district"),(BFMatch.DISTRICTS[el("member-region").value]||[]).map(x=>[x,x]),answers.district);
   el("member-district").disabled=el("member-district").options.length<2;
   const household=el("member-role").value==="household";el("member-age").disabled=household;if(household)el("member-age").value="";
+  for(const [id] of PROFILE_SELECTS.slice(0,3)) {el(id).disabled=household;if(household)el(id).value="";}
  }
  function openForm(id) {
   editing=id;confirming=null;say("");
@@ -60,6 +67,8 @@ function initializeFamilyManager() {
   options(el("member-role"),Object.entries(ROLES),answers.role);
   options(el("member-region"),BFMatch.REGIONS.map(x=>[x,x]),answers.region);
   el("member-age").value=answers.age===undefined?"":String(answers.age);
+  for(const [id,key] of PROFILE_SELECTS)options(el(id),DETAIL_OPTIONS[key],answers[key]);
+  drawGroups(answers.groups);
   drawFields(answers);
   // The first save chooses the password.
   const first=password===null;show("new-password-fields",first);
@@ -92,10 +101,11 @@ function initializeFamilyManager() {
    if(el("new-password").value!==el("new-password-confirm").value) {say("보관 암호가 일치하지 않습니다.");return;}
    chosen={password:el("new-password").value,remember:el("member-remember").checked};
   }
-  const entry={id:editing||crypto.randomUUID(),name:el("member-name").value,role:el("member-role").value,region:el("member-region").value,district:el("member-district").value,age:el("member-age").value};
+  const entry={id:editing||crypto.randomUUID(),name:el("member-name").value,role:el("member-role").value,region:el("member-region").value,district:el("member-district").value,age:el("member-age").value,
+   ...Object.fromEntries(PROFILE_SELECTS.map(([id,key])=>[key,el(id).value])),groups:[...el("member-groups").querySelectorAll("input:checked")].map(box=>box.value)};
   let next;
   try {next=saveFamily(families,entry);} catch {say("가족은 50명까지 저장할 수 있습니다.");return;}
-  if(!Object.keys(next.find(x=>x.id===entry.id).answers).length) {say("대상·지역·나이 중 한 가지는 골라 주세요.");return;}
+  if(!Object.keys(next.find(x=>x.id===entry.id).answers).length) {say("한 가지 이상은 골라 주세요.");return;}
   const submit=event.submitter;submit.disabled=true;
   await store(next,"저장했습니다.",chosen);submit.disabled=false;
  });

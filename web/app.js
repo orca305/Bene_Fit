@@ -309,6 +309,13 @@ const SITUATIONS = {
   seeking:[/미취업|실업|구직|취업\s?준비/,/재직|근속|소상공인|자영업/,"구직 관련"],
   self_employed:[/소상공인|자영업|사업자|점포/,/재직|근속|미취업/,"자영업 관련"],
   student:[/대학생|재학생|인턴|현장\s?실습/,/재직|근속/,"학생 관련"]},
+ marriage:{
+  single:[/미혼|독신/,/신혼|부부/,"미혼 관련"],
+  married:[/신혼|부부|혼인|결혼/,/미혼/,"신혼·결혼 관련"]},
+ schooling:{
+  enrolled:[/대학생|재학생|재학/,/졸업\s?후|졸업생/,"재학생 관련"],
+  graduated:[/졸업\s?후|졸업생|미취업\s?졸업/,/재학생|대학생/,"졸업자 관련"],
+  leave:[/학교\s?밖|중퇴|휴학/,null,"학교 밖 청소년 관련"]},
  educationStage:{
   preschool:[SCHOOL_STAGES.preschool,null,"취학 전 관련"],
   primary:[SCHOOL_STAGES.primary,null,"초등학생 관련"],

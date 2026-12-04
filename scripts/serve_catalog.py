@@ -117,7 +117,7 @@ def safe_link(url, label, button=False):
 
 def layout(title, body, active="/", wide=False):
     nav = ""
-    for path,label in (("/", "혜택 찾기"), ("/account", "계정")):
+    for path,label in (("/", "혜택 찾기"), ("/account", "마이페이지")):
         current = ' class="active" aria-current="page"' if active == path else ""
         nav += f'<a href="{path}"{current}>{label}</a>'
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
@@ -315,8 +315,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,json.dumps(result,ensure_ascii=False),'application/json; charset=utf-8')
             if parsed.path == "/account":
                 # Reached only while sign-in is off; family profiles work without an account.
-                body='<h1>계정</h1><section class="panel"><p>계정 로그인은 아직 준비 중이에요.</p></section>'+family_body()
-                return self.respond(200,layout("계정",body,"/account"))
+                body='<h1>마이페이지</h1><section class="panel"><p>계정 로그인은 아직 준비 중이에요.</p></section>'+family_body()
+                return self.respond(200,layout("마이페이지",body,"/account"))
             if parsed.path == "/my":
                 return self.respond(303,"",headers=(("Location","/account"),))
             if parsed.path == "/recommended":
