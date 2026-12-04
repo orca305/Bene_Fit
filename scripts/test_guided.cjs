@@ -13,7 +13,10 @@ async function main() {
  assert.deepEqual(cleanAnswers({age:"",months:null,children:0,order:0,income:999,region:"unknown"}),{children:0});
  {const young={id:"y",source:"youth-center",fields:{name:"청년 지원",agency:"고용노동부"},age_window:[19,34],marriage:"single"};
   assert.equal(match.excludedBy(young,{age:50,role:"self"}),"age");assert.equal(match.excludedBy(young,{age:27,role:"self"}),null);
-  assert.equal(match.situationFit(young,{marriage:"single"}).score,1.5);assert.equal(match.situationFit(young,{marriage:"married"}).score,-1.5);assert.equal(match.situationFit(young,{}).score,0);}
+  assert.equal(match.situationFit(young,{marriage:"single"}).score,1.5);assert.equal(match.situationFit(young,{marriage:"married"}).score,-1.5);assert.equal(match.situationFit(young,{}).score,0);
+  const job={...young,marriage:undefined,work_states:["employed"],school_states:["enrolled","other"]};
+  assert.equal(match.situationFit(job,{workState:"employed"}).score,1.5);assert.equal(match.situationFit(job,{workState:"seeking"}).score,-1.5);
+  assert.equal(match.situationFit(job,{workState:"other",schooling:"graduated"}).score,0,"a list that includes other penalises no one");}
  {const yq=questions({purpose:"youth",role:"self"}).map(q=>q.key);assert.ok(["marriage","workState","schooling"].every(k=>yq.includes(k)));
   assert.deepEqual(cleanAnswers({purpose:"youth",marriage:"single",schooling:"enrolled",income:1}),{purpose:"youth",marriage:"single",schooling:"enrolled"});
   assert.ok(!questions({purpose:"youth",role:"household"}).some(q=>q.key==="marriage"));}

@@ -338,6 +338,12 @@ function situationFit(row, input={}) {
   if(field==="educationStage"?stages.includes(input[field]) || input[field]==="adult" && good.test(name):good && good.test(name)) {score+=SITUATION_WEIGHT;label=label||text;}
   else if(poor && poor.test(name)) score-=SITUATION_WEIGHT;
  }
+ for(const [field,key,text] of [["workState","work_states","활동 상황 맞음"],["schooling","school_states","학업 상태 맞음"]]) {
+  const list=row[key];
+  if(!Array.isArray(list) || !list.length || !input[field] || input[field]==="other") continue;
+  if(list.includes(input[field])) {score+=SITUATION_WEIGHT;label=label||text;}
+  else if(!list.includes("other")) score-=SITUATION_WEIGHT;
+ }
  if(row.marriage && ["single","married"].includes(input.marriage)) {
   if(row.marriage===input.marriage) {score+=SITUATION_WEIGHT;label=label||(input.marriage==="single"?"미혼 대상":"결혼 대상");}
   else score-=SITUATION_WEIGHT;

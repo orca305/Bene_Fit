@@ -16,6 +16,13 @@ NAMES = {**{name:name for name in PROVINCES.values()},
          '전라남도':'전남광주통합특별시', '광주광역시':'전남광주통합특별시', '서울시':'서울특별시', '강원도':'강원특별자치도',
          '전라북도':'전북특별자치도', '제주도':'제주특별자치도'}
 MARRIAGE = {'0055001':'married', '0055002':'single'}
+# Employment and schooling codes. The official code table was not checked; these follow how the codes line up with
+# program names (근속장려금 -> 0013001, 행정인턴 -> 0013003, 스마트팜 -> 0013008, 대학생 생활안정비 -> 0049005).
+# 0013010 and 0049010 mean no limit. Used only to reorder results, never to hide a program.
+WORK = {'0013001':'employed', '0013002':'self_employed', '0013003':'seeking', '0013004':'self_employed',
+        '0013005':'employed', '0013006':'self_employed', '0013007':'employed', '0013008':'self_employed', '0013009':'other'}
+SCHOOL = {'0049005':'enrolled', '0049006':'enrolled', '0049007':'graduated', '0049008':'graduated', '0049009':'other',
+          '0049001':'secondary', '0049002':'secondary', '0049003':'secondary', '0049004':'secondary'}
 CATEGORY_WORDS = {'일자리':'일자리', '주거':'주거', '교육':'교육', '건강':'신체건강'}
 BLANK = re.compile(r'^\s*$')
 
@@ -83,6 +90,12 @@ def income_text(row):
     return clean(row.get('earnEtcCn')) if row.get('earnCndSeCd') == '0043003' else ''
 
 
+def states(row, key, table):
+    """The distinct answers a multi-valued code field names; empty when it says no limit."""
+    codes = [code.strip() for code in str(row.get(key) or '').split(',') if code.strip()]
+    return sorted({table[code] for code in codes if code in table}) if codes and all(code in table for code in codes) else []
+
+
 def record(row, checked_at=None):
     """One policy as a catalog record; None when it has no number or name."""
     number, name = clean(row.get('plcyNo')), clean(row.get('plcyNm'))
@@ -106,6 +119,10 @@ def record(row, checked_at=None):
         out['age_window'] = window
     if row.get('mrgSttsCd') in MARRIAGE:
         out['marriage'] = MARRIAGE[row['mrgSttsCd']]
+    for name, key, table in (('work_states', 'jobCd', WORK), ('school_states', 'schoolCd', SCHOOL)):
+        found = states(row, key, table)
+        if found:
+            out[name] = found
     return out
 
 

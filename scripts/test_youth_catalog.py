@@ -30,6 +30,12 @@ def test():
     assert y.record({**BASE, 'aplyPrdSeCd':'0057002', 'aplyYmd':''})['fields']['deadline'] == '상시 신청'
     assert 'deadline' not in y.record({**BASE, 'aplyPrdSeCd':'0057003', 'aplyYmd':''})['fields']
     assert 'marriage' not in y.record({**BASE, 'mrgSttsCd':'0055003'})
+    assert y.record({**BASE, 'jobCd':'0013001,0013003', 'schoolCd':'0049005'})['work_states'] == ['employed', 'seeking']
+    assert y.record({**BASE, 'jobCd':'0013001,0013003', 'schoolCd':'0049005'})['school_states'] == ['enrolled']
+    # No limit, an unknown code, or nothing: no restriction is claimed.
+    open_record = y.record({**BASE, 'jobCd':'0013010', 'schoolCd':'0049010,0049005'})
+    assert 'work_states' not in open_record and 'school_states' not in open_record
+    assert 'work_states' not in y.record({**BASE, 'jobCd':'0013003,9999999'})
     assert y.record({**BASE, 'plcyNo':''}) is None
     print('youth catalog: PASS')
 

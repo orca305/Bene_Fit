@@ -341,7 +341,7 @@ class Handler(BaseHTTPRequestHandler):
                             ({"source_missing":True} if row.get("id") in gone else {}) |
                             ({"source_gone":True} if row.get("id") in long_gone else {}) |
                             catalog_fields(row["fields"].get("deadline")) | {"topics":classify(row["fields"],row.get("source"))+(["youth"] if row.get("source")=="youth-center" else [])} |
-                            {k:row[k] for k in ("age_window","marriage") if k in row} |
+                            {k:row[k] for k in ("age_window","marriage","work_states","school_states") if k in row} |
                             {"fields":{k:v for k,v in row["fields"].items() if k in fields},
                              "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})
                     return self.respond(200,json.dumps({"records":records},ensure_ascii=False),"application/json; charset=utf-8")
