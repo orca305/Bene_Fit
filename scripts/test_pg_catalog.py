@@ -47,7 +47,7 @@ def main():
     try:
         assert get('/')[0]==200
         status,body=get('/api/catalog');assert status==200
-        actual=json.loads(body)['records']
+        actual=[row for row in json.loads(body)['records'] if row['source']!='youth-center']  # youth policies are checked in test_youth_catalog
         fields=('name','agency','category','summary','target','criteria','benefit','region','district','life_stage')
         expected=[]
         for rid in sorted(original):
@@ -60,6 +60,7 @@ def main():
         from deadlines import catalog_fields
         # Derived fields: the single dated period, and programs unseen for weeks (none right after a refresh).
         for row in actual:
+            assert isinstance(row.pop('topics'),list)  # category topics are derived by the server
             derived=catalog_fields(original[row['id']]['fields'].get('deadline'))
             assert {k:row.pop(k) for k in ('apply_start','apply_end','apply_kind','apply_text') if k in row}==derived
             assert not row.pop('source_gone',False) or row['id'] in gone

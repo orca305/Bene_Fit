@@ -53,7 +53,7 @@ def notice_pending(db):
 
 
 SOURCE_NAMES = {'applyhome':'청약홈 분양 공고', 'incheon-ih':'인천도시공사 공고', 'bizinfo':'기업마당 지원사업 공고',
-                'myhome-wait':'마이홈 예비입주자 대기현황', 'lh-cutline':'LH 건설임대 당첨 합격점수', 'youth-center':'온통청년 청년정책'}
+                'myhome-wait':'마이홈 예비입주자 대기현황', 'lh-cutline':'LH 건설임대 당첨 합격점수', 'youth-center':'온통청년 청년정책', 'lh-complex':'LH 임대주택 단지'}
 
 
 def add_notices(db, notices, secrets):

@@ -117,7 +117,13 @@ function statesLocality(row) {
  return (row.org_places||[]).some(place=>body.includes(place) ||
   (place.length>2 && ["내","지역","관내"].some(word=>body.includes(place.slice(0,-1)+" "+word))));
 }
+// Several provinces chosen: the program counts for the closest match among them. Districts only apply to one province.
+const REGION_RANK=["same","nearby","open","moving","agency","unknown","other"];
 function regionStatus(row, region, district) {
+ if(Array.isArray(region)) {
+  const all=region.map(item=>regionStatus(row,item));
+  return REGION_RANK.find(status=>all.includes(status))||"unfiltered";
+ }
  const selected=normalizeRegion(region);
  if(!REGIONS.includes(selected)) return "unfiltered";
  const found=recordRegion(row);
@@ -578,7 +584,7 @@ function initializeRecommendations() {
   const status=document.getElementById("recommend-status"),more=document.getElementById("more-results");
   try {
    // Only public benefit data is fetched. No profile or password is transmitted.
-   const response=await fetch("/api/catalog",{credentials:"omit",cache:"no-store"});
+   const response=await fetch("/api/catalog",{credentials:"omit",cache:"no-cache"});
    if(!response.ok) throw new Error("catalog");
    const payload=await response.json(),search=document.getElementById("personal-search");
    const all=search?searchCandidates(payload.records,profile,search.dataset.query,{scope:search.dataset.scope,source:search.dataset.source}):recommend(payload.records,profile);

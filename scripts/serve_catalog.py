@@ -1,5 +1,7 @@
 """Local read-only benefits browser. Run: python scripts/serve_catalog.py"""
 import argparse
+import gzip
+import hashlib
 from contextlib import closing
 import datetime as dt
 import html
@@ -86,6 +88,16 @@ HOUSING_BODY='''<h1>주택 공고</h1><p class="lead">LH·마이홈·청약홈�
 <div class="count"><strong id="housing-count"></strong></div><div id="housing-list"><div id="housing-results" class="grid"></div></div>
 <script src="/housing.js" defer></script>'''
 
+BUSINESS_BODY='''<h1>사업자 지원</h1><p class="lead">기업마당에서 수집한 중소기업·소상공인·창업자 지원사업 공고예요. 고른 조건은 이 화면에서만 쓰고 서버로 보내지 않아요.</p>
+<form id="business-form" class="search-form housing-filter"><div><label for="business-query">검색어</label><input id="business-query" type="search" maxlength="60" autocomplete="off" placeholder="사업 이름, 기관, 대상"></div>
+<div><label for="business-field">분야</label><select id="business-field"><option value="">전체</option></select></div>
+<div><label for="business-region">지역</label><select id="business-region"><option value="">전체</option></select></div>
+<div><label class="storage-option"><input type="checkbox" id="business-ended"><span>마감된 공고도 보기</span></label></div></form>
+<p class="note" id="business-note" role="status">공고를 불러오는 중이에요.</p>
+<div class="count"><strong id="business-count"></strong></div><div id="business-results" class="grid"></div>
+<div class="form-actions"><button type="button" id="business-more" class="secondary hidden">공고 더 보기</button></div>
+<script src="/business.js" defer></script>'''
+
 HOUSING_DETAIL_BODY='''<a href="/housing">공고 목록</a><div id="housing-detail"><p role="status">공고를 불러오는 중이에요.</p></div><script src="/housing.js" defer></script>'''
 
 ADMIN_BODY='''<h1>관리자</h1><p class="lead">새벽 자동 갱신이 무엇을 가져오고 바꿨는지 확인하는 화면이에요. 이 PC에서만 열려요.</p>
@@ -117,7 +129,7 @@ def safe_link(url, label, button=False):
 
 def layout(title, body, active="/", wide=False):
     nav = ""
-    for path,label in (("/", "혜택 찾기"), ("/account", "마이페이지")):
+    for path,label in (("/", "혜택 찾기"), ("/business", "사업자 지원"), ("/account", "마이페이지")):
         current = ' class="active" aria-current="page"' if active == path else ""
         nav += f'<a href="{path}"{current}>{label}</a>'
     return f"""<!doctype html><html lang="ko"><head><meta charset="utf-8">
@@ -180,6 +192,39 @@ def detail(record):
     return layout(f.get("name","제도 상세"),body+"</ul></details></section>")
 
 
+CATALOG_CACHE={'at':0.0,'plain':b'','gzip':b'','etag':''}
+CATALOG_LOCK=threading.Lock()
+CATALOG_TTL=300
+
+
+def catalog_store(build):
+    plain=build().encode('utf-8')
+    CATALOG_CACHE.update(at=time.monotonic(),plain=plain,gzip=gzip.compress(plain,5),etag='"'+hashlib.sha256(plain).hexdigest()[:24]+'"')
+
+
+def catalog_cached(build):
+    """The catalog JSON for everyone, with a gzip copy and an ETag. Rebuilt at most every CATALOG_TTL seconds;
+    once it is stale the old copy is still served while a background thread builds the new one."""
+    with CATALOG_LOCK:
+        if not CATALOG_CACHE['plain']:
+            catalog_store(build)
+        elif time.monotonic()-CATALOG_CACHE['at']>CATALOG_TTL and not CATALOG_CACHE.get('building'):
+            CATALOG_CACHE['building']=True
+            def refresh():
+                try:
+                    plain=build()
+                    with CATALOG_LOCK:
+                        catalog_store(lambda: plain)
+                except Exception as error:
+                    print(f'Catalog refresh failed: {type(error).__name__}',file=sys.stderr,flush=True)
+                finally:
+                    CATALOG_CACHE['building']=False
+                    # A failed rebuild is retried after another interval, not on every request.
+                    CATALOG_CACHE['at']=time.monotonic()
+            threading.Thread(target=refresh,name='catalog-refresh',daemon=True).start()
+        return {k:CATALOG_CACHE[k] for k in ('plain','gzip','etag')}
+
+
 class Handler(BaseHTTPRequestHandler):
     database=OUTPUT/"catalog.sqlite"
     use_postgres=True
@@ -190,11 +235,20 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def respond(self,status,body,content_type="text/html; charset=utf-8",cookies=(),headers=()):
-        data=body.encode("utf-8")
+        if isinstance(body,dict):
+            # A cached answer: revalidated by ETag, gzip when the browser takes it.
+            if self.headers.get("If-None-Match")==body["etag"]:
+                status,data,cache,headers=304,b"","no-cache",(("ETag",body["etag"]),)
+            else:
+                zipped="gzip" in (self.headers.get("Accept-Encoding") or "")
+                data,cache=(body["gzip"] if zipped else body["plain"]),"no-cache"
+                headers=(("ETag",body["etag"]),("Vary","Accept-Encoding"))+((("Content-Encoding","gzip"),) if zipped else ())
+        else:
+            data,cache=body.encode("utf-8"),"no-store"
         self.send_response(status)
         self.send_header("Content-Type",content_type)
         self.send_header("Content-Length",str(len(data)))
-        self.send_header("Cache-Control","no-store")
+        self.send_header("Cache-Control",cache)
         for cookie in cookies: self.send_header("Set-Cookie",cookie)
         for name,value in headers: self.send_header(name,value)
         self.send_header("X-Content-Type-Options","nosniff")
@@ -240,7 +294,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.auth and auth_web.get(self,self.auth,layout,parsed.path,parsed.query):
                 return
             params=parse_qs(parsed.query,keep_blank_values=True,max_num_fields=12)
-            if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/family.js","/progress.js","/rules.js","/housing.js") or (parsed.path=="/admin.js" and local_request(self)):
+            if parsed.path in ("/styles.css","/app.js","/profile_crypto.js","/guided.js","/family.js","/progress.js","/rules.js","/housing.js","/business.js") or (parsed.path=="/admin.js" and local_request(self)):
                 content_type = "text/css; charset=utf-8" if parsed.path.endswith(".css") else "text/javascript; charset=utf-8"
                 return self.respond(200,(WEB/parsed.path[1:]).read_text(encoding="utf-8-sig"),content_type)
             if parsed.path == '/progress':
@@ -257,6 +311,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,layout('데이터 준비 과정',body))
             if parsed.path == '/housing/notice':
                 return self.respond(200,layout('공고 상세',HOUSING_DETAIL_BODY,'/housing'))
+            if parsed.path == '/business':
+                return self.respond(200,layout('사업자 지원',BUSINESS_BODY,'/business'))
             if parsed.path == '/housing':
                 return self.respond(200,layout('주택 공고',HOUSING_BODY,'/housing'))
             if parsed.path == '/admin' or parsed.path == '/api/admin':
@@ -273,6 +329,10 @@ class Handler(BaseHTTPRequestHandler):
                     except (ImportError,psycopg.Error):
                         coverage=None
                     return self.respond(200,json.dumps(admin_data.overview(admin_db,coverage),ensure_ascii=False,default=str),'application/json; charset=utf-8')
+            if parsed.path == '/api/business':
+                import business_list
+                with pg_connect() as business_db:
+                    return self.respond(200,json.dumps(business_list.listing(business_db),ensure_ascii=False),'application/json; charset=utf-8')
             if parsed.path == '/api/housing':
                 import housing_list
                 with pg_connect() as housing_db:
@@ -323,28 +383,31 @@ class Handler(BaseHTTPRequestHandler):
                 return self.respond(200,layout("나의 맞춤 혜택",guided_body(),"/",True))
             with closing(pg_connect() if self.use_postgres else sqlite3.connect(self.database.as_uri()+"?mode=ro",uri=True)) as db:
                 if parsed.path == "/api/catalog":
-                    records=[]
-                    fields=("name","agency","category","summary","target","criteria","benefit","region","district","life_stage")
-                    rows=pg_records(db) if self.use_postgres else (json.loads(raw) for raw, in db.execute("SELECT record FROM benefits ORDER BY id"))
-                    if self.use_postgres:
-                        import youth_catalog
-                        rows=list(rows)+youth_catalog.records(db)
-                    owners,gone,long_gone={},set(),set()
-                    if self.use_postgres:
-                        from pg_catalog import org_regions,org_rows,missing_ids,gone_ids
-                        from profile_ui import REGIONS
-                        owners=org_regions(org_rows(db),REGIONS)
-                        gone=missing_ids(db)
-                        long_gone=gone_ids(db)
-                    for row in rows:
-                        records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} | owners.get(row.get("id"),{}) |
-                            ({"source_missing":True} if row.get("id") in gone else {}) |
-                            ({"source_gone":True} if row.get("id") in long_gone else {}) |
-                            catalog_fields(row["fields"].get("deadline")) | {"topics":classify(row["fields"],row.get("source"))+(["youth"] if row.get("source")=="youth-center" else [])} |
-                            {k:row[k] for k in ("age_window","marriage","work_states","school_states") if k in row} |
-                            {"fields":{k:v for k,v in row["fields"].items() if k in fields},
-                             "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})
-                    return self.respond(200,json.dumps({"records":records},ensure_ascii=False),"application/json; charset=utf-8")
+                    def build():
+                        records=[]
+                        fields=("name","agency","category","summary","target","criteria","benefit","region","district","life_stage")
+                        rows=pg_records(db) if self.use_postgres else (json.loads(raw) for raw, in db.execute("SELECT record FROM benefits ORDER BY id"))
+                        if self.use_postgres:
+                            import youth_catalog
+                            rows=list(rows)+youth_catalog.records(db)
+                        owners,gone,long_gone={},set(),set()
+                        if self.use_postgres:
+                            from pg_catalog import org_regions,org_rows,missing_ids,gone_ids
+                            from profile_ui import REGIONS
+                            owners=org_regions(org_rows(db),REGIONS)
+                            gone=missing_ids(db)
+                            long_gone=gone_ids(db)
+                        for row in rows:
+                            records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} | owners.get(row.get("id"),{}) |
+                                ({"source_missing":True} if row.get("id") in gone else {}) |
+                                ({"source_gone":True} if row.get("id") in long_gone else {}) |
+                                catalog_fields(row["fields"].get("deadline")) | {"topics":classify(row["fields"],row.get("source"))+(["youth"] if row.get("source")=="youth-center" else [])} |
+                                {k:row[k] for k in ("age_window","marriage","work_states","school_states") if k in row} |
+                                {"fields":{k:v for k,v in row["fields"].items() if k in fields},
+                                 "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})
+                        return json.dumps({"records":records},ensure_ascii=False)
+                    # The same answer for everyone: built at most every few minutes, sent gzipped, revalidated by ETag.
+                    return self.respond(200,catalog_cached(build),"application/json; charset=utf-8")
                 if parsed.path=="/":
                     return self.respond(200,listing(db,params))
                 if parsed.path=="/benefit":
@@ -387,6 +450,15 @@ def warm_search():
         print(f'Search warmup failed: {type(error).__name__}',file=sys.stderr,flush=True)
 
 
+def warm_catalog(port):
+    """Ask this server for the catalog once so the first visitor gets the cached copy."""
+    import urllib.request
+    try:
+        urllib.request.urlopen(f'http://127.0.0.1:{port}/api/catalog',timeout=120).read(1)
+    except Exception as error:
+        print(f'Catalog warmup failed: {type(error).__name__}',file=sys.stderr,flush=True)
+
+
 def log_without_console(folder=Path(__file__).resolve().parents[1]/'data/knowledge'):
     """A server started at sign-in has no console; libraries still need somewhere to print."""
     if sys.stdout is not None and sys.stderr is not None:
@@ -413,6 +485,7 @@ def main():
     server=ThreadingHTTPServer(("127.0.0.1",args.port),Handler)
     print(f"Local: http://127.0.0.1:{server.server_port}",flush=True)
     threading.Thread(target=warm_search,name='search-warmup',daemon=True).start()
+    threading.Thread(target=warm_catalog,args=(server.server_port,),name='catalog-warmup',daemon=True).start()
     try: server.serve_forever()
     except KeyboardInterrupt: pass
     finally: server.server_close()

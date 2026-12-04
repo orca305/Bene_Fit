@@ -126,6 +126,14 @@ def record(row, checked_at=None):
     return out
 
 
+def embedding_inputs(record, limit=1200):
+    """(field, text) pieces of a policy for semantic search; the name leads each so a piece stands alone."""
+    fields = record['fields']
+    pieces = {'summary':fields.get('summary'), 'benefit':fields.get('benefit'),
+              'target':' '.join(filter(None, (fields.get('target'), fields.get('criteria'))))}
+    return [(field, (fields['name'] + chr(10) + text)[:limit]) for field, text in pieces.items() if text]
+
+
 def records(db):
     """Newest stored snapshot of every collected policy."""
     import migrate_postgres

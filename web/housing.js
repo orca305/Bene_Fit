@@ -25,7 +25,7 @@ const noticeRegions=notice=>[...new Set((notice.regions||[]).map(x=>typeof norma
 function visibleNotices(notices,{region="",kind="",showEnded=false},today) {
  const order={open:0,soon:1,unknown:2,ended:3};
  return notices.map(n=>({n,state:noticeState(n,today)}))
-  .filter(({n,state})=>(!region||noticeRegions(n).includes(region))&&(!kind||(n.kind||"").split(" · ").includes(kind))&&(showEnded||state!=="ended"))
+  .filter(({n,state})=>(!(Array.isArray(region)?region.length:region)||noticeRegions(n).some(name=>[].concat(region).includes(name)))&&(!kind||(n.kind||"").split(" · ").includes(kind))&&(showEnded||state!=="ended"))
   .sort((a,b)=>order[a.state]-order[b.state]||(a.state==="ended"?0:(a.n.ends.at(-1)||"9").localeCompare(b.n.ends.at(-1)||"9")));
 }
 // Naver's public search page for an address: no key, and only the complex address (public notice data) is sent.

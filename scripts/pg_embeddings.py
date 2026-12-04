@@ -41,6 +41,7 @@ def initialize():
         if not db.execute("SELECT to_regclass('bene_fit.emb_vector')").fetchone()[0]:
             db.execute((ROOT/'database/002_vectors.sql').read_text(encoding='utf-8'))
         db.execute((ROOT/'database/007_search_cache.sql').read_text(encoding='utf-8'))
+        db.execute((ROOT/'database/011_notice_embedding.sql').read_text(encoding='utf-8'))
         model_id = register(db)
     return str(model_id)
 
@@ -126,6 +127,32 @@ def save_progress(value):
 
 # Refresh increments are built on the CPU so the graphics card stays with other local models. CPU float32
 # and the stored GPU float16 vectors agreed to cosine 0.99999 on 40 samples (2026-12-01).
+def index_notices(db):
+    """Point every collected Youth Center policy's text fields at embedding inputs. Returns (records, inputs)."""
+    import migrate_postgres
+    import youth_catalog
+    if not db.execute("SELECT to_regclass('bene_fit.notice_emb')").fetchone()[0]:
+        db.execute((ROOT/'database/011_notice_embedding.sql').read_text(encoding='utf-8'))
+    inputs, links, records = {}, [], 0
+    for key, payload in migrate_postgres.latest_notices(db, 'youth-center'):
+        made = youth_catalog.record(payload['rows'][0])
+        if not made:
+            continue
+        records += 1
+        record_id = migrate_postgres.uid('notice', 'youth-center:' + key)
+        for field, text in youth_catalog.embedding_inputs(made):
+            hashed = hashlib.sha256(text.encode('utf-8')).hexdigest()
+            inputs[hashed] = text
+            links.append((record_id, field, hashed))
+    with db.transaction(), db.cursor() as cursor:
+        cursor.executemany('INSERT INTO bene_fit.emb_input(input_hash,input_cont) VALUES (%s,%s) ON CONFLICT (input_hash) DO NOTHING',
+                           list(inputs.items()))
+        cursor.executemany('''INSERT INTO bene_fit.notice_emb(src_record_id,fld_nm,emb_input_hash) VALUES (%s,%s,%s)
+            ON CONFLICT (src_record_id,fld_nm) DO UPDATE SET emb_input_hash=EXCLUDED.emb_input_hash
+            WHERE bene_fit.notice_emb.emb_input_hash<>EXCLUDED.emb_input_hash''', links)
+    return records, len(inputs)
+
+
 def build(limit=0, device='cpu'):
     if limit<0:
         raise ValueError('limit must be nonnegative')
@@ -135,9 +162,11 @@ def build(limit=0, device='cpu'):
         if not db.execute('SELECT pg_try_advisory_lock(661127,1)').fetchone()[0]:
             raise RuntimeError('Another PostgreSQL embedding build is running')
         model_id = register(db)
+        print('Youth Center policies: %d records, %d inputs' % index_notices(db), flush=True)
         # Input hashes deduplicate identical text across versions and chunks.
         pending = db.execute('''SELECT i.input_hash,i.input_cont FROM bene_fit.emb_input i
-            WHERE NOT i.del_yn AND EXISTS (SELECT 1 FROM bene_fit.current_doc_chunk c WHERE c.emb_input_hash=i.input_hash)
+            WHERE NOT i.del_yn AND (EXISTS (SELECT 1 FROM bene_fit.current_doc_chunk c WHERE c.emb_input_hash=i.input_hash)
+                OR EXISTS (SELECT 1 FROM bene_fit.notice_emb n WHERE n.emb_input_hash=i.input_hash AND NOT n.del_yn))
             AND NOT EXISTS (SELECT 1 FROM bene_fit.emb_vector e WHERE e.emb_model_id=%s AND e.input_hash=i.input_hash)
             ORDER BY i.input_hash LIMIT %s''',(model_id,limit or None)).fetchall()
         before = coverage(db,model_id)
@@ -223,6 +252,14 @@ def search(query, limit=5, allow_inactive=False, national=0):
                 (SELECT b.* FROM best b JOIN bene_fit.benefit_ver n ON n.id=b.benefit_ver_id
                     WHERE n.meta_json->>'review_group'='national_candidate' ORDER BY b.distance,b.id LIMIT %s)
             ),
+            youth_top AS MATERIALIZED (
+                SELECT * FROM (SELECT DISTINCT ON (n.src_record_id) n.src_record_id,r.ext_id,n.fld_nm,i.input_cont,e.distance
+                    FROM bene_fit.notice_emb n JOIN bene_fit.src_record r ON r.id=n.src_record_id
+                    JOIN bene_fit.emb_input i ON i.input_hash=n.emb_input_hash
+                    JOIN distances e ON e.input_hash=n.emb_input_hash WHERE NOT n.del_yn
+                    ORDER BY n.src_record_id,e.distance,n.fld_nm) best_field
+                ORDER BY distance,ext_id LIMIT %s
+            ),
             support AS MATERIALIZED (
                 SELECT DISTINCT ON (c.benefit_ver_id,c.fld_nm)
                     c.benefit_ver_id,c.id,c.fld_nm,e.distance
@@ -231,7 +268,7 @@ def search(query, limit=5, allow_inactive=False, national=0):
                     AND c.fld_nm IN ('target','criteria','benefit')
                 ORDER BY c.benefit_ver_id,c.fld_nm,e.distance,c.id
             )
-            SELECT v.meta_json->>'id',c.id,c.fld_nm,c.chunk_cont,c.loc_json,v.meta_json,s.distance,
+            SELECT * FROM (SELECT v.meta_json->>'id' AS rid,c.id AS cid,c.fld_nm AS field,c.chunk_cont AS body,c.loc_json AS locator,v.meta_json AS meta,s.distance::float8 AS distance,
                 COALESCE((SELECT jsonb_agg(jsonb_build_object(
                     'chunk_id',x.id,'field',x.fld_nm,'text',x.chunk_cont,'locator',x.loc_json,
                     'cosine',1-h.distance) ORDER BY
@@ -240,7 +277,10 @@ def search(query, limit=5, allow_inactive=False, national=0):
                     WHERE h.benefit_ver_id=s.benefit_ver_id AND h.id<>s.id),'[]'::jsonb)
             FROM selected s JOIN bene_fit.doc_chunk c ON c.id=s.id
             JOIN bene_fit.benefit_ver v ON v.id=s.benefit_ver_id
-            ORDER BY s.distance,v.meta_json->>'id' ''',(value,row[0],limit,national)).fetchall()
+            UNION ALL
+            SELECT 'youth-center:'||y.ext_id,y.src_record_id::text,y.fld_nm,y.input_cont,jsonb_build_object('policy_field',y.fld_nm),
+                jsonb_build_object('source','youth-center'),y.distance::float8,'[]'::jsonb FROM youth_top y) merged
+            ORDER BY distance,rid ''',(value,row[0],limit,national,limit)).fetchall()
             results = []
             for rid,cid,field,text,locator,meta,distance,extra in rows:
                 primary = {'chunk_id':cid,'field':field,'text':text,'locator':locator,'cosine':1-float(distance)}

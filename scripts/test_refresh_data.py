@@ -262,6 +262,12 @@ def lh_kinds():
         rows = refresh.load(fresh/'applyhome'/'catalog.json')
         assert [(r['SALE_KIND'], r['HOUSE_MANAGE_NO']) for r in rows] == [('apt', '1'), ('remndr', '2')] and notices['applyhome']['status'] == 'COMPLETE'
         assert set(refresh.migrate_postgres.notice_groups('incheon-ih', [{'link':'https://www.ih.co.kr/a'}, {'link':'https://www.ih.co.kr/b'}])) == {'https://www.ih.co.kr/a', 'https://www.ih.co.kr/b'}
+        complex_rows = [{'ARA_NM':'강원 강릉시', 'AIS_TP_CD_NM':'행복주택', 'SBD_LGO_NM':'강릉교동', 'DDO_AR':'36.97', 'HSH_CNT':'72', 'RNUM':'1'},
+                        {'ARA_NM':'강원 강릉시', 'AIS_TP_CD_NM':'행복주택', 'SBD_LGO_NM':'강릉교동', 'DDO_AR':'36.97', 'HSH_CNT':'10', 'RNUM':'2'}]
+        assert list(refresh.migrate_postgres.notice_groups('lh-complex', complex_rows).values()) == [complex_rows]
+        assert refresh.merge_notices('lh-complex', complex_rows, [dict(x, RNUM='9', ALL_CNT='3') for x in complex_rows])[1]['changed'] == set(), 'row numbers do not count'
+        assert set(refresh.migrate_postgres.notice_groups('youth-center', [{'plcyNo':'Y1', 'inqCnt':'1'}])) == {'Y1'}
+        assert refresh.merge_notices('youth-center', [{'plcyNo':'Y1', 'inqCnt':'1', 'plcyNm':'a'}], [{'plcyNo':'Y1', 'inqCnt':'8', 'plcyNm':'a'}])[1]['changed'] == set()
         assert set(refresh.migrate_postgres.notice_groups('bizinfo', [{'pblancId':'P1', 'inqireCo':'1'}, {'pblancId':'P2'}])) == {'P1', 'P2'}
         for prefix, name in (('myhome-wait-', 'myhome-wait'), ('lh-cutline-', 'lh-cutline')):
             refresh.write(fresh/(prefix+'1')/'catalog.json', [{'hsmpSn':1, 'suplyTyNm':'a', 'PAN_ID':'P'}])

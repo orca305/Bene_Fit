@@ -19,7 +19,7 @@ KNOWLEDGE = ROOT / 'data/knowledge/knowledge.sqlite'
 CATALOG = ROOT / 'data/normalized/catalog.sqlite'
 # Collected files, including the housing notice lists the database must match.
 HOUSING = ROOT / 'data/collection'
-NOTICE_PROVIDERS = ('myhome', 'lh-notice', 'applyhome', 'incheon-ih', 'bizinfo', 'myhome-wait', 'lh-cutline', 'youth-center')
+NOTICE_PROVIDERS = ('myhome', 'lh-notice', 'applyhome', 'incheon-ih', 'bizinfo', 'myhome-wait', 'lh-cutline', 'youth-center', 'lh-complex')
 NS = uuid.uuid5(uuid.NAMESPACE_URL, 'https://github.com/orca305/Bene_Fit')
 
 
@@ -49,6 +49,8 @@ def notice_groups(provider, rows):
             key = row['pblancId']
         elif provider == 'youth-center':
             key = row['plcyNo']
+        elif provider == 'lh-complex':
+            key = ':'.join(str(row.get(k, '')) for k in ('ARA_NM', 'AIS_TP_CD_NM', 'SBD_LGO_NM', 'DDO_AR'))
         elif provider == 'myhome-wait':
             key = ':'.join(str(row.get(k, '')) for k in ('hsmpSn', 'suplyTyNm', 'styleNm', 'drwtUnit'))
         elif provider == 'lh-cutline':
@@ -111,7 +113,7 @@ def copy_data(pg):
             raise ValueError('Catalog and knowledge records differ')
         labels = {'gov24':'정부24', 'welfare-central':'복지로 중앙부처', 'welfare-local':'복지로 지자체',
                   'myhome':'마이홈 임대주택 공고', 'lh-notice':'LH 임대 공고', 'applyhome':'청약홈 분양 공고', 'incheon-ih':'인천도시공사 공고', 'bizinfo':'기업마당 지원사업 공고',
-                  'myhome-wait':'마이홈 예비입주자 대기현황', 'lh-cutline':'LH 건설임대 당첨 합격점수', 'youth-center':'온통청년 청년정책'}
+                  'myhome-wait':'마이홈 예비입주자 대기현황', 'lh-cutline':'LH 건설임대 당첨 합격점수', 'youth-center':'온통청년 청년정책', 'lh-complex':'LH 임대주택 단지'}
         housing = {provider:collected_notices(provider) for provider in NOTICE_PROVIDERS}
         counts = Counter(r['source'] for r in records.values())
         counts.update({s:len(rows) for s, rows in housing.items()})

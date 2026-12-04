@@ -15,7 +15,7 @@ from pg_db import ROOT
 REFRESH = ROOT/'data/refresh'
 BACKUPS = Path(os.environ.get('BENE_FIT_BACKUPS', 'D:/Bene_Fit/backups'))
 TASKS = ('Bene_Fit daily refresh', 'Bene_Fit web server')
-SOURCE_NAMES = {'gov24':'정부24', 'welfare-central':'복지로 중앙', 'welfare-local':'복지로 지자체', 'myhome':'마이홈', 'lh-notice':'LH 공고', 'applyhome':'청약홈 분양', 'incheon-ih':'인천도시공사', 'bizinfo':'기업마당 지원사업', 'myhome-wait':'예비입주자 대기현황', 'lh-cutline':'건설임대 합격점수', 'youth-center':'온통청년 청년정책'}
+SOURCE_NAMES = {'gov24':'정부24', 'welfare-central':'복지로 중앙', 'welfare-local':'복지로 지자체', 'myhome':'마이홈', 'lh-notice':'LH 공고', 'applyhome':'청약홈 분양', 'incheon-ih':'인천도시공사', 'bizinfo':'기업마당 지원사업', 'myhome-wait':'예비입주자 대기현황', 'lh-cutline':'건설임대 합격점수', 'youth-center':'온통청년 청년정책', 'lh-complex':'LH 임대주택 단지'}
 CHANGE_NAMES_SHOWN = 60
 STALE_AFTER = dt.timedelta(hours=48)
 LOW_DISK_GB = 10

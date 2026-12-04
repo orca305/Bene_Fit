@@ -154,7 +154,9 @@ APPLYHOME_PREFIX = "applyhome-"
 INCHEON_URL = "https://apis.data.go.kr/B552831/ih_v1/slls-posts_v1"
 BIZINFO_URL = "https://apis.data.go.kr/1421000/bizinfo/pblancBsnsService"
 # Rows per page; Incheon refuses more than 30.
-PAGE_SIZE = {"incheon-ih":30, "youth-center":500}
+PAGE_SIZE = {"incheon-ih":30, "youth-center":500, "lh-complex":1000}
+# LH rental complexes (one row per complex and unit size), 6,768 rows.
+LH_COMPLEX_URL = "https://apis.data.go.kr/B552555/lhLeaseInfo1/lhLeaseInfo1"
 # Youth Center (온통청년) youth policies: key in the apiKeyNm parameter, pages of up to 500.
 YOUTH_URL = "https://www.youthcenter.go.kr/go/ythip/getPlcy"
 # Public-rental waiting lists (MyHome) and construction-rental cut-off scores (LH): one call per province, merged later.
@@ -186,7 +188,8 @@ def notice_specs(scope):
              "INCHEON_IH_SERVICE_KEY", "pageNo", "numOfRows", "serviceKey"),
             # Business support notices: stored for later; not shown to people looking for personal benefits.
             ("bizinfo", BIZINFO_URL, {"dataType":"json"}, "BIZINFO_SERVICE_KEY", "pageNo", "numOfRows", "serviceKey"),
-            ("youth-center", YOUTH_URL, {"rtnType":"json"}, "YOUTH_CENTER_API_KEY", "pageNum", "pageSize", "apiKeyNm")] + [
+            ("youth-center", YOUTH_URL, {"rtnType":"json"}, "YOUTH_CENTER_API_KEY", "pageNum", "pageSize", "apiKeyNm"),
+            ("lh-complex", LH_COMPLEX_URL, {}, "LH_NOTICE_SERVICE_KEY", "PAGE", "PG_SZ", "serviceKey")] + [
             (WAIT_PREFIX+code, WAIT_URL, {"brtcCode":code}, "MYHOME_SERVICE_KEY", "pageNo", "numOfRows", "serviceKey")
             for code in WAIT_PROVINCES] + [
             (CUTLINE_PREFIX+str(i), CUTLINE_URL, {"CNP_NM":name}, "LH_NOTICE_SERVICE_KEY", "pageNo", "numOfRows", "serviceKey")

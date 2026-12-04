@@ -36,6 +36,10 @@ def test():
     open_record = y.record({**BASE, 'jobCd':'0013010', 'schoolCd':'0049010,0049005'})
     assert 'work_states' not in open_record and 'school_states' not in open_record
     assert 'work_states' not in y.record({**BASE, 'jobCd':'0013003,9999999'})
+    pieces = dict(y.embedding_inputs(y.record({**BASE, 'plcySprtCn':'월 20만원'})))
+    assert set(pieces) == {'summary', 'benefit', 'target'} and pieces['summary'] == '청년 월세 지원' + chr(10) + '월세를 지원'
+    assert len(dict(y.embedding_inputs(y.record({**BASE, 'plcyExplnCn':'가' * 5000})))['summary']) == 1200
+    assert 'benefit' not in dict(y.embedding_inputs(y.record({**BASE, 'plcySprtCn':''})))
     assert y.record({**BASE, 'plcyNo':''}) is None
     print('youth catalog: PASS')
 

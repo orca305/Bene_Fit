@@ -1,6 +1,6 @@
 "use strict";
 const assert=require("node:assert/strict");
-const {cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions,saveFamily,familySummary,applyFamily}=require("../web/guided.js");
+const {regionLabel,cleanAnswers,questions,targetProfile,guidedCandidates,semanticParams,semanticCandidates,cleanFamilies,updateAnswers,listResults,cardTags,conditions,saveFamily,familySummary,applyFamily}=require("../web/guided.js");
 const match=require("../web/app.js");
 const ids=list=>list.map(x=>x.row.id);
 const vault=require("../web/profile_crypto.js");
@@ -11,6 +11,25 @@ async function main() {
  assert.equal(semanticParams({purpose:"medical",medicalNeed:"cost",housingNeed:"rent"}).toString(),"purpose=medical");
  assert.equal(semanticParams({purpose:"living",housingNeed:"repair"},"요금").get("intent"),null);
  assert.deepEqual(cleanAnswers({age:"",months:null,children:0,order:0,income:999,region:"unknown"}),{children:0});
+ {// Several provinces: a list in screen order; districts only with exactly one province.
+  const two=cleanAnswers({region:["세종특별자치시","대전광역시","대전광역시","없는곳"],district:"서구",purpose:"housing"});
+  assert.deepEqual(two.region,["대전광역시","세종특별자치시"]);assert.ok(!("district" in two));
+  assert.equal(cleanAnswers({region:["대전광역시","없는곳"],district:"서구"}).region,"대전광역시");
+  assert.equal(cleanAnswers({region:["대전광역시"],district:"서구"}).district,"서구");
+  assert.ok(!("region" in cleanAnswers({region:["없는곳"]})));
+  assert.ok(questions({region:["대전광역시","세종특별자치시"]}).find(q=>q.key==="region").multi);
+  assert.ok(!questions({region:["대전광역시","세종특별자치시"]}).some(q=>q.key==="district"));
+  assert.deepEqual(updateAnswers({region:"대전광역시",district:"서구"},"region",["대전광역시","세종특별자치시"]).region,["대전광역시","세종특별자치시"]);
+  assert.ok(!("district" in updateAnswers({region:"대전광역시",district:"서구"},"region",["대전광역시","세종특별자치시"])));
+  const sejong={id:"s",source:"welfare-local",review_group:"regional_source",fields:{name:"세종 지원",region:"세종특별자치시",district:""}};
+  assert.equal(match.regionStatus(sejong,["대전광역시","세종특별자치시"]),"same");
+  assert.equal(match.regionStatus(sejong,["대전광역시","부산광역시"]),"other");
+  assert.equal(match.regionStatus(sejong,"세종특별자치시"),"same");
+  assert.equal(match.excludedBy(sejong,{region:["대전광역시","부산광역시"]}),"region");assert.equal(match.excludedBy(sejong,{region:["대전광역시","세종특별자치시"]}),null);
+  const lists=listResults([sejong,{...sejong,id:"d",fields:{name:"대전 지원",region:"대전광역시"}},{...sejong,id:"b",fields:{name:"부산 지원",region:"부산광역시"}}],{purpose:"housing",region:["대전광역시","세종특별자치시"]},null,"지원");
+  assert.deepEqual(lists.local.map(x=>x.row.id).sort(),["d","s"]);assert.deepEqual(lists.hidden.map(x=>x.row.id),["b"]);
+  assert.equal(regionLabel(["대전광역시","세종특별자치시"]),"대전·세종");assert.equal(regionLabel("대전광역시"),"대전");
+ }
  {const young={id:"y",source:"youth-center",fields:{name:"청년 지원",agency:"고용노동부"},age_window:[19,34],marriage:"single"};
   assert.equal(match.excludedBy(young,{age:50,role:"self"}),"age");assert.equal(match.excludedBy(young,{age:27,role:"self"}),null);
   assert.equal(match.situationFit(young,{marriage:"single"}).score,1.5);assert.equal(match.situationFit(young,{marriage:"married"}).score,-1.5);assert.equal(match.situationFit(young,{}).score,0);
