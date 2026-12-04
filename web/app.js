@@ -171,6 +171,8 @@ function separateGroups(part) {
  return items.length>=2 && !/\d\s*세(?!대)|노인|어르신|청년|청소년|성인/.test(items[0]);
 }
 function ageWindow(row) {
+ // A source that states a limited age (Youth Center) gives it as numbers.
+ if(Array.isArray(row.age_window)) return row.age_window;
  const f=row.fields || {}, text=[f.name,f.summary,f.target,f.criteria].filter(Boolean).join(" ");
  if(FEE_PATTERN.test(f.name||"") || AGE_FAMILY_PATTERN.test(text) || AGE_OPEN_PATTERN.test(text) ||
     MILITARY_PATTERN.test(text+" "+(f.benefit||""))) return null;
@@ -335,6 +337,10 @@ function situationFit(row, input={}) {
   const [good,poor,text]=answers[input[field]];
   if(field==="educationStage"?stages.includes(input[field]) || input[field]==="adult" && good.test(name):good && good.test(name)) {score+=SITUATION_WEIGHT;label=label||text;}
   else if(poor && poor.test(name)) score-=SITUATION_WEIGHT;
+ }
+ if(row.marriage && ["single","married"].includes(input.marriage)) {
+  if(row.marriage===input.marriage) {score+=SITUATION_WEIGHT;label=label||(input.marriage==="single"?"미혼 대상":"결혼 대상");}
+  else score-=SITUATION_WEIGHT;
  }
  for(const group of Array.isArray(input.groups)?input.groups:[]) {
   if(Object.hasOwn(TARGET_GROUPS,group) && TARGET_GROUPS[group].words.test(name)) {score+=SITUATION_WEIGHT;label=label||TARGET_GROUPS[group].label+" 관련";}

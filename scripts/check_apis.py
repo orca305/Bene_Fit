@@ -51,7 +51,7 @@ def records(value):
     """Find common API row arrays without counting error metadata as data."""
     if isinstance(value, list):
         rows = [x for x in value if isinstance(x, dict)]
-        if rows and any(k in rows[0] for k in ("서비스ID", "PAN_NM", "servId")):
+        if rows and any(k in rows[0] for k in ("서비스ID", "PAN_NM", "servId", "plcyNo")):
             return rows
         for item in value:
             found = records(item)

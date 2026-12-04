@@ -42,8 +42,8 @@ TIMED = ('gov24-list', 'welfare-central', 'welfare-local')
 WELFARE = ('welfare-central', 'welfare-local')
 # Row numbers and totals of one response are not notice content.
 # Fields that change without the notice changing (row numbers, view counts) never count as an update.
-NOTICE_VOLATILE = {'lh-notice':('RNUM', 'ALL_CNT'), 'bizinfo':('inqireCo',)}
-NOTICE_REQUESTS = 200
+NOTICE_VOLATILE = {'lh-notice':('RNUM', 'ALL_CNT'), 'bizinfo':('inqireCo',), 'youth-center':('inqCnt',)}
+NOTICE_REQUESTS = 220
 # Daily detail requests for programs that never had one. The published development limits are
 # 100 (central) and 1,000 (local) requests a day; lists and changed programs use some of them.
 BACKFILL = {'welfare-central':75, 'welfare-local':500}

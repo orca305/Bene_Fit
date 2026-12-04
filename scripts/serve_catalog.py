@@ -91,7 +91,7 @@ HOUSING_DETAIL_BODY='''<a href="/housing">공고 목록</a><div id="housing-deta
 ADMIN_BODY='''<h1>관리자</h1><p class="lead">새벽 자동 갱신이 무엇을 가져오고 바꿨는지 확인하는 화면이에요. 이 PC에서만 열려요.</p>
 <div id="admin-root"><p role="status">불러오는 중이에요.</p></div><script src="/admin.js" defer></script>'''
 
-SOURCES = {"gov24":"정부24", "welfare-central":"복지로 중앙부처", "welfare-local":"복지로 지자체"}
+SOURCES = {"gov24":"정부24", "welfare-central":"복지로 중앙부처", "welfare-local":"복지로 지자체", "youth-center":"온통청년"}
 LABELS = {"summary":"제도 소개","target":"지원 대상","criteria":"선정 기준","benefit":"지원 내용",
           "application":"신청 방법","documents":"구비 서류","deadline":"신청 기한",
           "reference_year":"기준 연도","effective_from":"시행 시작일","effective_to":"시행 종료일",
@@ -326,6 +326,9 @@ class Handler(BaseHTTPRequestHandler):
                     records=[]
                     fields=("name","agency","category","summary","target","criteria","benefit","region","district","life_stage")
                     rows=pg_records(db) if self.use_postgres else (json.loads(raw) for raw, in db.execute("SELECT record FROM benefits ORDER BY id"))
+                    if self.use_postgres:
+                        import youth_catalog
+                        rows=list(rows)+youth_catalog.records(db)
                     owners,gone,long_gone={},set(),set()
                     if self.use_postgres:
                         from pg_catalog import org_regions,org_rows,missing_ids,gone_ids
@@ -337,7 +340,8 @@ class Handler(BaseHTTPRequestHandler):
                         records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} | owners.get(row.get("id"),{}) |
                             ({"source_missing":True} if row.get("id") in gone else {}) |
                             ({"source_gone":True} if row.get("id") in long_gone else {}) |
-                            catalog_fields(row["fields"].get("deadline")) | {"topics":classify(row["fields"],row.get("source"))} |
+                            catalog_fields(row["fields"].get("deadline")) | {"topics":classify(row["fields"],row.get("source"))+(["youth"] if row.get("source")=="youth-center" else [])} |
+                            {k:row[k] for k in ("age_window","marriage") if k in row} |
                             {"fields":{k:v for k,v in row["fields"].items() if k in fields},
                              "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})
                     return self.respond(200,json.dumps({"records":records},ensure_ascii=False),"application/json; charset=utf-8")
@@ -350,6 +354,9 @@ class Handler(BaseHTTPRequestHandler):
                     if self.use_postgres:
                         from pg_catalog import missing_ids
                         record=next(pg_records(db,identifier),None)
+                        if record is None and identifier.startswith("youth-center:"):
+                            import youth_catalog
+                            record=youth_catalog.one(db,identifier)
                         if record and identifier in missing_ids(db):
                             record={**record,'source_missing':True}
                     else:
