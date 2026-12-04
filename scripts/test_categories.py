@@ -30,4 +30,11 @@ assert c('중소기업 취업 연계 지원', '고용·창업', summary='기업 
 assert c('수출컨소시엄 중소기업 해외전시회', '고용·창업', summary='중소기업 해외 진출') == ['other']
 assert c('관외전입자 상품권 지원', '주거·자립') == ['living']
 assert c('교육급여', '보육·교육') == ['education']
+# Business audience: names that address companies or owners, in the fields a business reads; never a person's own benefit.
+from categories import audience
+a = lambda name, topics: audience({'name': name}, topics)
+assert a('소상공인 재기지원', ['work']) == 'business' and a('수산식품 기업 바우처', ['other']) == 'business'
+assert a('소상공인 특례보증 이차보전', ['finance']) == 'business'
+assert a('중소기업 취업연계 장학금', ['other']) is None and a('재창업기업 사업화 지원', ['work']) is None
+assert a('대전 소상공인 출산 및 양육 지원사업', ['birth']) is None and a('청년 월세 지원', ['housing']) is None
 print('categories: PASS')

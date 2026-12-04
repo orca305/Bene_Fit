@@ -31,6 +31,11 @@ async function main() {
   assert.equal(regionLabel(["대전광역시","세종특별자치시"]),"대전·세종");assert.equal(regionLabel("대전광역시"),"대전");
  }
  {const young={id:"y",source:"youth-center",fields:{name:"청년 지원",agency:"고용노동부"},age_window:[19,34],marriage:"single"};
+  const shop={id:"s",fields:{name:"소상공인 재기지원"},audience:"business"};
+  assert.equal(match.excludedBy(shop,{}),"business");assert.equal(match.excludedBy(shop,{workState:"employed"}),"business");
+  assert.equal(match.excludedBy(shop,{workState:"self_employed"}),null);assert.equal(match.excludedBy(shop,{workState:["employed","self_employed"]}),null);
+  assert.equal(match.excludedBy(shop,{workNeed:"business"}),null);assert.equal(match.excludedBy(shop,{workNeed:["startup"]}),null);assert.equal(match.excludedBy(shop,{workNeed:"job"}),"business");
+  assert.match(match.hiddenLabel({business:3}),/사업자 대상 3건/);
   assert.equal(match.excludedBy(young,{age:50,role:"self"}),"age");assert.equal(match.excludedBy(young,{age:27,role:"self"}),null);
   assert.equal(match.situationFit(young,{marriage:"single"}).score,1.5);assert.equal(match.situationFit(young,{marriage:"married"}).score,-1.5);assert.equal(match.situationFit(young,{}).score,0);
   const job={...young,marriage:undefined,work_states:["employed"],school_states:["enrolled","other"]};

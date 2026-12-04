@@ -294,7 +294,7 @@ function cardTags(row,list,input) {
  const age=BFMatch.ageNote(row,answers.age,answers.role);
  if(list==="hidden") {
   const reason=BFMatch.excludedBy(row,answers);
-  const notes={gone:"원본 목록에서 오래 확인되지 않은 안내",region:BFMatch.regionNote(row,answers.region,pickDistrict(row,answers)),age,stage:"다른 교육 단계 안내",group:"다른 대상 안내"};
+  const notes={gone:"원본 목록에서 오래 확인되지 않은 안내",region:BFMatch.regionNote(row,answers.region,pickDistrict(row,answers)),age,stage:"다른 교육 단계 안내",group:"다른 대상 안내",business:"사업자·기업 대상 안내"};
   return [notes[reason]].filter(Boolean);
  }
  const known=BFMatch.recordRegion(row);

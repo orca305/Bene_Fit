@@ -60,7 +60,7 @@ def main():
         from deadlines import catalog_fields
         # Derived fields: the single dated period, and programs unseen for weeks (none right after a refresh).
         for row in actual:
-            assert isinstance(row.pop('topics'),list)  # category topics are derived by the server
+            assert isinstance(row.pop('topics'),list); row.pop('audience',None)  # fields derived by the server
             derived=catalog_fields(original[row['id']]['fields'].get('deadline'))
             assert {k:row.pop(k) for k in ('apply_start','apply_end','apply_kind','apply_text') if k in row}==derived
             assert not row.pop('source_gone',False) or row['id'] in gone

@@ -22,7 +22,7 @@ from guided_ui import guided_body, family_body
 from pg_db import connect as pg_connect, wait_for_database
 from pg_catalog import records as pg_records, coverage as pg_coverage
 from deadlines import catalog_fields
-from categories import classify
+from categories import audience, classify
 WEB = Path(__file__).resolve().parents[1] / 'web'
 REFRESH_STATUS = Path(__file__).resolve().parents[1] / 'data/refresh/last-run.json'
 # The daily run can start late, so only two missed days count as stale.
@@ -200,6 +200,12 @@ CATALOG_TTL=300
 def catalog_store(build):
     plain=build().encode('utf-8')
     CATALOG_CACHE.update(at=time.monotonic(),plain=plain,gzip=gzip.compress(plain,5),etag='"'+hashlib.sha256(plain).hexdigest()[:24]+'"')
+
+
+def topic_fields(row):
+    """The fields a program belongs to, and 'audience' when it is written for businesses rather than people."""
+    topics = classify(row["fields"], row.get("source")) + (["youth"] if row.get("source") == "youth-center" else [])
+    return {"topics": topics} | ({"audience": "business"} if audience(row["fields"], topics) else {})
 
 
 def catalog_cached(build):
@@ -401,7 +407,7 @@ class Handler(BaseHTTPRequestHandler):
                             records.append({k:row.get(k) for k in ("id","source","review_group","detail_available")} | owners.get(row.get("id"),{}) |
                                 ({"source_missing":True} if row.get("id") in gone else {}) |
                                 ({"source_gone":True} if row.get("id") in long_gone else {}) |
-                                catalog_fields(row["fields"].get("deadline")) | {"topics":classify(row["fields"],row.get("source"))+(["youth"] if row.get("source")=="youth-center" else [])} |
+                                catalog_fields(row["fields"].get("deadline")) | topic_fields(row) |
                                 {k:row[k] for k in ("age_window","marriage","work_states","school_states") if k in row} |
                                 {"fields":{k:v for k,v in row["fields"].items() if k in fields},
                                  "source_condition_codes":{k:v for k,v in row.get("source_condition_codes",{}).items() if k in ("JA0110","JA0111")}})

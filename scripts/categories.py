@@ -24,6 +24,10 @@ WEAK = {'생활안정':'living', '생활지원':'living', '안전·위기':'livi
 # Programs for companies and business owners; a person looking for work is not their reader.
 BUSINESS = r'기업|소상공인|사업자|업체|사업장'
 PERSONAL = r'취업|구직|근로자|청년|일자리|창업|채용|훈련|재직|구직자|인력양성'
+# Programs whose name addresses a company or its owner. Only these fields are set apart: a birth, health or housing
+# program for a business owner is still read by that person as a person.
+BUSINESS_NAME = r'기업|소상공인|사업자|업체|사업장|소기업|소공인|협동조합'
+BUSINESS_FIELDS = {'other', 'work', 'finance', 'education', 'living'}
 OTHER = {'농림축산어업', '문화·환경', '행정·안전', '문화·여가', '법률'}
 
 # Ordered: the first rule that matches the name (then the summary) wins.
@@ -78,3 +82,11 @@ def classify(fields, source=None):
     if '청년' in name and 'youth' not in found:
         found.append('youth')
     return found
+
+
+def audience(fields, topics):
+    """'business' for a program written for companies or business owners; None for everyone else."""
+    name = fields.get('name') or ''
+    if topics and topics[0] in BUSINESS_FIELDS and re.search(BUSINESS_NAME, name) and not re.search(PERSONAL, name):
+        return 'business'
+    return None

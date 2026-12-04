@@ -32,6 +32,7 @@ def test():
     assert 'marriage' not in y.record({**BASE, 'mrgSttsCd':'0055003'})
     assert y.record({**BASE, 'jobCd':'0013001,0013003', 'schoolCd':'0049005'})['work_states'] == ['employed', 'seeking']
     assert y.record({**BASE, 'jobCd':'0013001,0013003', 'schoolCd':'0049005'})['school_states'] == ['enrolled']
+    assert y.record({**BASE, 'schoolCd':'0049008'})['school_states'] == ['enrolled', 'graduated']
     # No limit, an unknown code, or nothing: no restriction is claimed.
     open_record = y.record({**BASE, 'jobCd':'0013010', 'schoolCd':'0049010,0049005'})
     assert 'work_states' not in open_record and 'school_states' not in open_record
